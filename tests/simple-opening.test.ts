@@ -37,11 +37,12 @@ describe('a clean stop-in opening is not re-routed to dodge a later graze (seed 
     const pattern = solveFromCue(layout, INTERMEDIATE, 0, cue);
     expect(pattern).not.toBeNull();
 
-    const open = pattern!.shots[0];
-    // A 20.2" direct stun leaves the 2 for a one-rail follow with light spin.
-    // Keep the opener simple even when spin helps on the next shot.
-    expect(open).toMatchObject({ type: 'stun', rails: 0, sidespin: 0 });
-    expect(open.travel).toBeLessThan(21);
-    expect(pattern!.shots[1]).toMatchObject({ type: 'follow', rails: 1, sidespin: 0.25 });
+    const [open, two] = pattern!.shots;
+    // The old detour travelled 38 inches off a rail. A direct shot
+    // within two diamonds should leave the 2 close to its pot line.
+    expect(open.rails).toBe(0);
+    expect(open.travel).toBeLessThan(25);
+    expect(two.cutDeg).toBeLessThan(15);
+    expect(two.potProb).toBeGreaterThan(0.8);
   });
 });

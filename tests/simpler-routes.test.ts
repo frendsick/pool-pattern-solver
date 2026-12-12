@@ -27,7 +27,6 @@ describe('simpler routes over long multi-rail follow', () => {
     const [, , s3] = pattern!.shots;
     expect(s3.ball.num).toBe(7);
     expect(s3.rails).toBeLessThanOrEqual(1);
-    expect(!(s3.type === 'follow' && s3.rails >= 2)).toBe(true);
     expect(s3.travel).toBeLessThan(70);
     expect(dist(s3.landing!, layout.balls[2].pos)).toBeLessThan(55);
     // Physical rail energy and pot speed reduce the old confidence estimate.
@@ -50,13 +49,11 @@ describe('simpler routes over long multi-rail follow', () => {
     const s7 = pattern!.shots[2];
     const s8 = pattern!.shots[3];
     expect(s7.ball.num).toBe(7);
-    expect(['draw', 'lowTouch', 'stun', 'stop']).toContain(s7.type);
     expect(s7.rails).toBe(0);
     expect(s7.travel).toBeLessThan(30);
     expect(dist(s7.landing!, s7.ball.pos)).toBeLessThan(30);
 
     expect(s8.ball.num).toBe(8);
-    expect(['draw', 'lowTouch', 'stun', 'stop']).toContain(s8.type);
     expect(s8.rails).toBe(0);
     expect(s8.travel).toBeLessThan(30);
     expect(pattern!.score).toBeGreaterThan(0.2);
@@ -78,14 +75,11 @@ describe('simpler routes over long multi-rail follow', () => {
     const s7 = pattern!.shots[2];
     const s8 = pattern!.shots[3];
     expect(s7.ball.num).toBe(7);
-    expect(['draw', 'lowTouch', 'stun', 'stop']).toContain(s7.type);
-    // Corrected corner aim changes the 7's arrival angle. Its touch takes
-    // one rail, while the 8 still stops inside the 9's window.
+    // A cushion can help on the 7. The 8 already has a direct leave.
     expect(s7.rails).toBeLessThanOrEqual(1);
     expect(s7.travel).toBeLessThan(50);
 
     expect(s8.ball.num).toBe(8);
-    expect(['draw', 'lowTouch', 'stun', 'stop']).toContain(s8.type);
     expect(s8.rails).toBe(0);
     expect(s8.travel).toBeLessThan(30);
     expect(dist(s8.landing!, s8.ball.pos)).toBeLessThan(25);

@@ -88,20 +88,19 @@ describe('handball long follow fallback (seed 791175205)', () => {
     expect(nearOldNine).toBe(true);
   });
 
-  it('solves the complete Pattern with the long bottom-left follow', () => {
+  it('gets across the table with room to play the 6 and 7', () => {
     const pattern = solve(layout, INTERMEDIATE);
     expect(pattern).not.toBeNull();
-    const first = pattern!.shots[0];
-    // Moderate right spin leaves a one-rail follow with firm left spin on the 6.
-    expect(first.pocket.id).toBe('BL');
-    expect(first.type).toBe('follow');
-    expect(first.rails).toBe(1);
-    expect(first.sidespin).toBe(0.5);
-    expect(first.travel).toBeGreaterThan(75);
-    expect(first.travel).toBeLessThan(90);
-    expect(pattern!.shots[1]).toMatchObject({ type: 'follow', rails: 1, sidespin: -0.625 });
-    expect(first.landing!.x).toBeLessThan(30);
+    const [first, six, seven] = pattern!.shots;
+    // The 6 is near the opposite end rail. Allow a different stroke or
+    // pocket if it leaves a simple cut and a usable window on the 7.
+    expect(dist(six.cuePos, six.ball.pos)).toBeLessThan(25);
+    expect(six.cutDeg).toBeLessThan(30);
+    expect(first.rails).toBeLessThanOrEqual(1);
+    expect(first.travel).toBeLessThan(100);
     expect(first.zoneLen!).toBeGreaterThan(7);
+    expect(six.zoneLen!).toBeGreaterThan(6);
+    expect(seven.potProb).toBeGreaterThan(0.8);
     expect(pattern!.score).toBeGreaterThan(0.08);
   });
 });
