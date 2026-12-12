@@ -27,6 +27,7 @@ function makeShot(over: Partial<PlannedShot>): PlannedShot {
     ghost: vec(50, 22.75),
     cutDeg: 0,
     potProb: 1,
+    stroke: { speed: 1, height: 0.4 },
     type: 'follow',
     sidespin: 0,
     path: [vec(50, 22.75), vec(50, 40)],
@@ -160,7 +161,7 @@ describe('shot playback (issue #19)', () => {
 
   it('keeps the cue at contact on a solved final nine-ball stop shot', () => {
     const layout: Layout = { seed: 0, balls: [{ num: 9, pos: vec(50, 25) }] };
-    const pattern = solveFromCue(layout, INTERMEDIATE, 0, vec(50, 8))!;
+    const pattern = solveFromCue(layout, INTERMEDIATE, 0, vec(50, 16))!;
     expect(pattern).not.toBeNull();
     const shot = pattern.shots[0];
     expect(shot.type).toBe('stop');

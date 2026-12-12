@@ -11,6 +11,7 @@ import {
   sub,
   dist,
 } from './geometry';
+import type { Stroke } from './stroke';
 import { BALL_R, Ball, Layout, Pocket, POCKETS } from './table';
 import {
   ShotGeometry,
@@ -54,6 +55,7 @@ export interface PlannedShot {
   potProb: number;
   /** Cue-ball action, if a route is available. */
   type: ShotType | null;
+  stroke: Stroke;
   sidespin: Sidespin;
   path: Vec[] | null;
   landing: Vec | null;
@@ -121,6 +123,7 @@ export interface Node {
 const TYPE_RANK: Record<ShotType, number> = {
   stop: 0,
   follow: 0.5,
+  runThrough: 1,
   lowTouch: 0.8,
   stun: 1,
   draw: 2,
@@ -239,6 +242,7 @@ function expandPass(
       cutDeg: (p.g.cut * 180) / Math.PI,
       potProb: p.potProb * potPaceFactor(p.g, c.type, intendedPath.powerTravel, skill),
       type: c.type,
+      stroke: c.stroke,
       sidespin: c.sidespin,
       path: intendedPath.points,
       landing: c.landing,
@@ -375,6 +379,7 @@ function finalize(
       cutDeg: (safe.g.cut * 180) / Math.PI,
       potProb: safe.potProb,
       type: safe.type,
+      stroke: safe.stroke,
       sidespin: safe.sidespin,
       path: safe.path,
       landing: safe.landing,

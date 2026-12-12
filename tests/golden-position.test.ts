@@ -3,6 +3,7 @@ import { add, dist, distPointSegment, norm, rotate, scale, sub, vec } from '../s
 import { ballPathToPocketClear, shotGeometry, traceShot } from '../src/shots';
 import { INTERMEDIATE } from '../src/skill';
 import { solve, solveFromCue } from '../src/solver';
+import { zoneBar, zoneValue } from '../src/zone';
 import { BALL_R, pocketById, type PocketId } from '../src/table';
 
 // Constructed drills, in inches. The last coordinate is always the 9.
@@ -34,13 +35,24 @@ describe('golden: keep position when the cue is already on line', () => {
   it.each([
     cut('straight 7 with the 8 up table', 'BR', 0, [70, 15], [84, 33], [43, 19]),
     cut('straight 7 with an angle to come back for the 9', 'TL', 0, [35, 31], [24, 15], [78, 27]),
-    cut('straight 6 with the 7 on the same end rail', 'BL', 0, [30, 12], [18, 29], [69, 18], [84, 32]),
   ])('$name', example => {
     const [first, next] = play(example);
     // Contact already gives a short, open pot. Avoid an excursion and return.
     expect(first.travel).toBeLessThanOrEqual(2 * BALL_R);
     expect(next.cutDeg).toBeLessThan(30);
     expect(dist(next.cuePos, next.ball.pos)).toBeLessThan(25);
+  });
+
+  it('keeps the 7 close and shortens the approach to the 8 after a straight 6', () => {
+    const example = cut('straight 6', 'BL', 0, [30, 12], [18, 29], [69, 18], [84, 32]);
+    const [six, seven, eight] = play(example);
+    // Stopping and rolling six inches on the 7 left a 53-inch approach
+    // to the 8. The four-inch stun from there needed a tip offset of 0.70R.
+    expect(six.rails).toBe(0);
+    expect(six.travel).toBeLessThan(6.25); // half a diamond
+    expect(seven.cutDeg).toBeLessThan(30);
+    expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(25);
+    expect(dist(eight.cuePos, eight.ball.pos)).toBeLessThan(37.5);
   });
 
   it.each([
@@ -123,7 +135,6 @@ describe('golden: plan beyond the next pot', () => {
   it.each([
     cut('6 to a middle-table 7 and left-end 8', 'BR', 12, [76, 13], [42, 21], [14, 36], [23, 19]),
     cut('6 to a 7 with the 8 near the right rail', 'TL', 14, [23, 36], [61, 21], [83, 32], [32, 18]),
-    cut('5 to a 6 and 7 across the table', 'BL', -19, [24, 14], [62, 16], [83, 32], [56, 38], [49, 23]),
     cut('5 to a 6 with a corner 7', 'BL', -12, [26, 16], [64, 27], [82, 12], [52, 10], [28, 36]),
   ])('$name', example => {
     // Avoid leaving a thin cut or forcing the second ball to rescue
@@ -134,9 +145,41 @@ describe('golden: plan beyond the next pot', () => {
     expect(third.cutDeg).toBeLessThan(30);
   });
 
+  it('keeps the cue near contact on the 6 after crossing the table on the 5', () => {
+    const example = cut('across the table', 'BL', -19, [24, 14], [62, 16], [83, 32], [56, 38], [49, 23]);
+    const [, six, seven] = play(example);
+    // A two-inch touch of low needed a tip offset of 0.625R. One rebound
+    // can return the cue to within two ball diameters of the same spot.
+    expect(six.cutDeg).toBeLessThan(25);
+    expect(six.rails).toBeLessThanOrEqual(1);
+    expect(six.travel).toBeLessThan(37.5);
+    expect(dist(six.ghost, seven.cuePos)).toBeLessThan(4 * BALL_R);
+    expect(seven.cutDeg).toBeLessThan(30);
+  });
+
+  it('leaves room for speed error on the way to the 7 near the top rail', () => {
+    const example = cut('top rail', 'BR', 16, [71, 11], [42, 34], [12, 18], [23, 41]);
+    const [first, next] = play(example);
+    expect(next.cutDeg).toBeLessThan(20);
+    expect(first.zoneLen!).toBeGreaterThan(2 * BALL_R);
+    if (first.rails > 0) {
+      expect(first.entryDeg!).toBeLessThan(30);
+      return;
+    }
+    // A direct shot can cross the line and still give the same eight
+    // inches of room as the two-rail approach along it. Check both ends.
+    const g = shotGeometry(example.cue, first.ball.pos, first.pocket)!;
+    const obstacles = example.layout.balls.slice(1).map(b => b.pos);
+    const bar = zoneBar(first.zone!, INTERMEDIATE, 0, first.windowRef!);
+    for (const delta of [-4, 4]) {
+      const trace = traceShot(g, first.type!, first.travel + delta, obstacles);
+      expect(trace.outcome).toBe('ok');
+      expect(zoneValue(trace.end, first.zone!, INTERMEDIATE)).toBeGreaterThanOrEqual(bar);
+    }
+  });
+
   it.each([
     cut('short tangent into the 8 line', 'TL', 17, [27, 38], [15, 17], [61, 12]),
-    cut('travel toward the 7 near the top rail', 'BR', 16, [71, 11], [42, 34], [12, 18], [23, 41]),
     cut('approach the 8 from the bottom left', 'BL', -21, [27, 16], [66, 28], [78, 38]),
   ])('$name', example => {
     const [first, next] = play(example);

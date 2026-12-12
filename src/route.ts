@@ -14,16 +14,21 @@ import {
   distPointSegment,
   angleBetween,
 } from './geometry';
+import { maximumContactHit, type Stroke } from './stroke';
 import { Ball, Pocket, POCKETS, BALL_R, MIN_X, MAX_X, MIN_Y, MAX_Y } from './table';
 import {
   ShotGeometry,
+  MOVING_SHOTS,
   ShotType,
   Sidespin,
   SIDESPINS,
   MODERATE_SIDESPIN,
+  contactRoll,
   departureDir,
   minCueTravel,
+  minStrokeTravel,
   shotPower,
+  strokeForRoute,
   isStraight,
   shotGeometry,
   tracePath,
@@ -40,6 +45,7 @@ import {
   directionSigma,
   perturbSamples,
   potProbability,
+  exitEase,
   routeEase,
   walkExit,
 } from './skill';
@@ -126,6 +132,7 @@ export function zoneTargets(
 
 /** A scored landing candidate returned by routeCandidates. */
 export interface RouteLanding {
+  stroke: Stroke;
   zc: ZoneContext;
   zcPot: ZoneContext;
   nextPocket: Pocket;
@@ -228,10 +235,12 @@ function exactCurveSamples(
 ): RouteSample[] {
   const out: RouteSample[] = [];
   const power = shotPower(g, type);
+  const maxHit = maximumContactHit(g.dCueGhost, contactRoll(type), sidespin, skill.hitMax);
+  const price = exitEase(g, type, sidespin, skill);
   for (let travel = WALK_STEP; travel <= MAX_ROUTE; travel += WALK_STEP) {
     // Cushions only increase the hit required to cover this distance.
     // Once even free cloth exceeds the profile limit, no spin can reach farther.
-    if (power.hitDistance(travel) >= skill.hitMax) break;
+    if (power.hitDistance(travel) > maxHit + 1e-9) break;
     const tr = traceShot(g, type, travel, obstacles, { maxRails: 4, sidespin });
     const noRebound = sidespin !== 0 && tr.rails === 0;
     // Skip the shared approach, but retain gaps between usable rail samples.
@@ -249,7 +258,7 @@ function exactCurveSamples(
       continue;
     }
     const railDist = firstRailDist(tr.points, tr.rails);
-    const ease = routeEase(g, type, sidespin, travel, tr.rails, railDist, skill, tr.powerTravel);
+    const ease = price(tr.rails, tr.powerTravel, railDist);
     out.push({
       travel,
       point: tr.end,
@@ -351,10 +360,18 @@ function sampleNear(samples: PathSample[], s: number): PathSample {
   return best;
 }
 
-function ownBar(samples: PathSample[]): number {
-  let own = 0;
-  for (const q of samples) if (q.eff > own) own = q.eff;
-  return Math.max(ZONE_FLOOR, ZONE_RELATIVE * own);
+// findIntervals needs two adjacent samples. Use the best value sustained
+// over one step, so an isolated speed cannot exclude playable Routes.
+// An excluded sample breaks the pair. A stationary stop is scored separately.
+function intervalBar(samples: PathSample[], excludeRailBand: boolean): number {
+  let previous = 0;
+  let bar = ZONE_FLOOR;
+  for (const q of samples) {
+    const current = excludeRailBand && q.inBand ? 0 : q.eff;
+    bar = Math.max(bar, ZONE_RELATIVE * Math.min(previous, current));
+    previous = current;
+  }
+  return bar;
 }
 
 function intervalTargets(
@@ -383,7 +400,7 @@ function bestShortSimpleMerit(
   shotDist: number,
 ): number {
   let best = 0;
-  for (const iv of findIntervals(samples, ownBar(samples), !lenient)) {
+  for (const iv of findIntervals(samples, intervalBar(samples, !lenient), !lenient)) {
     const ivLen = iv.s1 - iv.s0;
     for (const sTarget of intervalTargets(iv, samples, type, skill, shotDist)) {
       const smp = sampleNear(samples, sTarget);
@@ -568,6 +585,7 @@ export function pocketRisk(path: Vec[]): number {
 
 /** The final ball's safety Route: a pocket, shot type, and traced cue path. */
 export interface FinalRoute {
+  stroke: Stroke;
   pocket: Pocket;
   g: ShotGeometry;
   type: ShotType;
@@ -588,7 +606,7 @@ export interface FinalRoute {
  * P(pot) x P(no scratch) resolves toward the simpler stroke. The stop shot is
  * only offered on a straight cut. Other cuts retain tangent motion.
  */
-const FINAL_TYPE_ORDER: ShotType[] = ['stop', 'follow', 'stun', 'lowTouch', 'draw'];
+const FINAL_TYPE_ORDER: ShotType[] = ['stop', ...MOVING_SHOTS];
 
 /**
  * Choose the final ball's Route. The 9 has no next Position Window to reach, so
@@ -634,16 +652,27 @@ export function finalSafetyRoute(
         if (!d) continue;
         travel = Math.max(minCueTravel(g, type), WALK_STEP);
       }
-      const tr = traceShot(g, type, travel, [], { maxRails: 4 });
+      let tr = traceShot(g, type, travel, [], { maxRails: 4 });
+      // Rail losses can already supply the required impact speed. Otherwise
+      // try the firmer stroke needed to retain this spin over the approach.
+      const minimum = minStrokeTravel(g, type);
+      if (travel < minimum && tr.powerTravel < minimum) {
+        travel = minimum;
+        tr = traceShot(g, type, travel, [], { maxRails: 4 });
+      }
       if (tr.outcome !== 'ok' && tr.outcome !== 'scratch') continue;
+      // A scratch truncates the trace before the cue spends the intended energy.
+      const powerTravel = tr.outcome === 'scratch' ? Math.max(tr.powerTravel, travel) : tr.powerTravel;
+      const stroke = strokeForRoute(g, type, 0, powerTravel, skill.hitMax);
+      if (!stroke) continue;
       const noScratch = tr.outcome === 'scratch' ? SCRATCH_FLOOR : pocketRisk(tr.points);
-      const pacedPot = potProbability(g, pocket, skill, objectTravel(g, type, tr.powerTravel));
+      const pacedPot = potProbability(g, pocket, skill, objectTravel(g, type, powerTravel));
       const score = pacedPot * noScratch;
       if (score > bestScore + 1e-9 || (score > bestScore - 1e-9 && rank < bestRank)) {
         best = {
-          pocket, g, type, sidespin: 0, potProb: pacedPot, noScratch,
+          pocket, g, type, stroke, sidespin: 0, potProb: pacedPot, noScratch,
           path: tr.points, landing: type === 'stop' ? g.ghost : tr.end, travel, rails: tr.rails,
-          powerTravel: tr.powerTravel,
+          powerTravel,
         };
         bestScore = score;
         bestRank = rank;
@@ -709,7 +738,6 @@ export function routeCandidates(
   mode: SearchMode = 'full',
 ): RouteLanding[] {
   const out: RouteLanding[] = [];
-  const stoppable = isStraight(g);
   // A route's geometry is shared by every pocket. Keep scoring in target order
   // because each zone memoizes onward control from its first sampled position.
   const paths = new Map<string, RouteSample[] | null>();
@@ -730,20 +758,22 @@ export function routeCandidates(
     samples: PathSample[];
   }
   const sampled: Sampled[] = [];
-  const stopEase = routeEase(g, 'stop', 0, 0, 0, null, skill);
+  const stop = isStraight(g) && strokeForRoute(g, 'stop', 0, 0, skill.hitMax);
+  const stopEase = stop ? routeEase(g, 'stop', 0, 0, 0, null, skill) : 0;
   const stopEff = (t: ZoneTarget): number => zoneValue(g.ghost, t.zc, skill) * stopEase;
   // Spin can improve the peak without improving the landing spread.
   // Keep the natural candidates eligible for full evaluation in that case.
-  let naturalMax = 0;
-  let spinMax = 0;
+  let naturalBar = ZONE_FLOOR;
+  let spinBar = ZONE_FLOOR;
   for (const t of targets) {
-    if (stoppable) {
+    if (stop) {
       const landingDir = norm(sub(zoneGhost(t.zc), g.ghost));
       if (lenient || !railExcluded(g.ghost, landingDir, LANDING_RAIL_INSET)) {
-        naturalMax = Math.max(naturalMax, stopEff(t));
+        naturalBar = Math.max(naturalBar, ZONE_RELATIVE * stopEff(t));
       }
     }
-    for (const type of ['follow', 'stun', 'lowTouch', 'draw'] as ShotType[]) {
+    for (const type of MOVING_SHOTS) {
+      if (mode !== 'full' && type === 'runThrough') continue;
       const dir = departureDir(g, type);
       if (!dir) continue;
       for (const sidespin of SIDESPINS) {
@@ -751,24 +781,21 @@ export function routeCandidates(
         if (mode === 'screenSpin' && sidespin !== 0 && Math.abs(sidespin) !== MODERATE_SIDESPIN) continue;
         const samples = samplesForTarget(type, sidespin, t.zc);
         if (!samples) continue;
-        for (const q of samples) {
-          if (!lenient && q.inBand) continue;
-          if (sidespin === 0) naturalMax = Math.max(naturalMax, q.eff);
-          else spinMax = Math.max(spinMax, q.eff);
-        }
+        const bar = intervalBar(samples, !lenient);
+        if (sidespin === 0) naturalBar = Math.max(naturalBar, bar);
+        else spinBar = Math.max(spinBar, bar);
         sampled.push({ t, type, sidespin, dir, samples });
       }
     }
   }
-  const naturalBar = Math.max(ZONE_FLOOR, ZONE_RELATIVE * naturalMax);
-  const spinBar = Math.max(naturalBar, ZONE_RELATIVE * spinMax);
+  spinBar = Math.max(naturalBar, spinBar);
   const simpleEffByTarget = new Map<ZoneTarget, number>();
   const rememberSimple = (t: ZoneTarget, eff: number) => {
     if (eff > (simpleEffByTarget.get(t) ?? 0)) simpleEffByTarget.set(t, eff);
   };
 
   for (const t of targets) {
-    if (stoppable) rememberSimple(t, stopEff(t));
+    if (stop) rememberSimple(t, stopEff(t));
   }
   for (const { t, type, sidespin, samples } of sampled) {
     if (type === 'follow' || sidespin !== 0) continue;
@@ -778,7 +805,7 @@ export function routeCandidates(
 
   for (const t of targets) {
     const { pocket, zc, zcPot } = t;
-    if (stoppable) {
+    if (stop) {
       const landing = g.ghost;
       const v = zoneValue(landing, zc, skill);
       const landingDir = norm(sub(zoneGhost(zc), landing));
@@ -787,7 +814,7 @@ export function routeCandidates(
       if (eff >= bar && (lenient || !railExcluded(landing, landingDir, LANDING_RAIL_INSET))) {
         out.push({
           zc, zcPot, nextPocket: pocket,
-          type: 'stop', sidespin: 0, dir: g.aim, travel: 0.5, rails: 0,
+          type: 'stop', stroke: stop, sidespin: 0, dir: g.aim, travel: 0.5, rails: 0,
           landing, windowRef: v, zoneLen: null, entryDeg: null,
           merit: eff,
           ease: stopEase,
@@ -800,13 +827,15 @@ export function routeCandidates(
   for (const { t, type, sidespin, dir, samples } of sampled) {
     const { pocket, zc, zcPot } = t;
     const simpleHere = simpleEffByTarget.get(t) ?? 0;
-    const bar = lenient ? ownBar(samples) : sidespin === 0 ? naturalBar : spinBar;
+    const bar = lenient ? intervalBar(samples, false) : sidespin === 0 ? naturalBar : spinBar;
     const intervals = findIntervals(samples, bar, !lenient);
     for (const iv of intervals) {
       const ivLen = iv.s1 - iv.s0;
       for (const sTarget of intervalTargets(iv, samples, type, skill, g.dCueGhost)) {
         const tr = traceShot(g, type, sTarget, obstacles, { maxRails: 4, sidespin });
         if (tr.outcome !== 'ok' || (sidespin !== 0 && tr.rails === 0)) continue;
+        const stroke = strokeForRoute(g, type, sidespin, tr.powerTravel, skill.hitMax);
+        if (!stroke) continue;
         const rails = tr.rails;
         const baseEase = routeEase(g, type, sidespin, sTarget, rails,
           firstRailDist(tr.points, rails), skill, tr.powerTravel);
@@ -839,7 +868,7 @@ export function routeCandidates(
         if (ease <= 0.02) continue;
         out.push({
           zc, zcPot, nextPocket: pocket,
-          type, sidespin, dir, travel: sTarget, rails,
+          type, stroke, sidespin, dir, travel: sTarget, rails,
           landing: tr.end,
           windowRef: Math.min(iv.peakV, v / ZONE_RELATIVE),
           zoneLen: ivLen,

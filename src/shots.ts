@@ -1,6 +1,5 @@
-// Idealized cue-ball model (ADR-0001/0007): ShotType fixes the vertical
-// departure behavior off the object ball, sidespin is an orthogonal left/right
-// control, and travel distance is the free speed parameter.
+// Analytic cue-ball model (ADR-0001/0003/0007). Shot Type sets the target
+// roll at contact. Check the required stroke after tracing the Route.
 
 import {
   Vec,
@@ -17,9 +16,13 @@ import {
   segmentClearsCircle,
   angleBetween,
 } from './geometry';
+import { minimumContactHit, SLIDE_ROLL_RATIO, strokeForContact } from './stroke';
 import { BALL_R, TABLE_W, TABLE_H, MIN_X, MAX_X, MIN_Y, MAX_Y, POCKETS, Pocket, onTable } from './table';
 
-export type ShotType = 'stop' | 'follow' | 'stun' | 'lowTouch' | 'draw';
+export { SLIDE_ROLL_RATIO };
+
+export const MOVING_SHOTS = ['follow', 'stun', 'runThrough', 'lowTouch', 'draw'] as const;
+export type ShotType = 'stop' | (typeof MOVING_SHOTS)[number];
 
 export const MODERATE_SIDESPIN = 0.5;
 export const SIDESPINS = [0, -0.25, 0.25, -0.5, 0.5, -0.625, 0.625] as const;
@@ -77,7 +80,8 @@ export const isStraight = (g: ShotGeometry): boolean => g.cut < 1e-6;
  *   stun:     v ~ sin(cut) * tangent
  *   follow:   v ~ sin(cut) * tangent + (2/7) cos(cut) * aim
  *   draw:     v ~ sin(cut) * tangent - (2/7) cos(cut) * aim
- *   lowTouch: a touch of low — a fraction of full draw, just off the tangent
+ *   lowTouch: a fraction of full draw, just off the tangent
+ *   runThrough: a quarter of natural roll, just forward of the tangent
  * Returns null for a stun on a dead-straight shot (the cue ball stops:
  * that is the stop shot, handled as type 'stop').
  */
@@ -91,12 +95,8 @@ export function departureDir(g: ShotGeometry, type: ShotType): Vec | null {
       if (isStraight(g)) return null;
       return norm(scale(g.tangent, s));
     }
-    case 'follow':
-      return norm(add(scale(g.tangent, s), scale(g.aim, (2 / 7) * c)));
-    case 'lowTouch':
-      return norm(sub(scale(g.tangent, s), scale(g.aim, (2 / 7) * LOW_TOUCH * c)));
-    case 'draw':
-      return norm(sub(scale(g.tangent, s), scale(g.aim, (2 / 7) * c)));
+    default:
+      return norm(add(scale(g.tangent, s), scale(g.aim, signedRollShare(type) * c)));
   }
 }
 
@@ -120,6 +120,8 @@ export function signedRollShare(type: ShotType): number {
       return 0;
     case 'follow':
       return 2 / 7;
+    case 'runThrough':
+      return 1 / 11; // A quarter of natural roll at impact.
     case 'lowTouch':
       return -(2 / 7) * LOW_TOUCH;
     case 'draw':
@@ -127,12 +129,12 @@ export function signedRollShare(type: ShotType): number {
   }
 }
 
-/**
- * Cloth friction ratio µ_roll / µ_slide (pooltool defaults 0.01 / 0.2). Sets
- * how much of the cue ball's post-contact travel is spent sliding on the
- * tangent-line parabola before natural roll takes over on the carom line.
- */
-export const SLIDE_ROLL_RATIO = 0.05;
+/** Target Rω/v at impact, shared with the slide parabola. */
+export function contactRoll(type: ShotType): number {
+  const r = signedRollShare(type);
+  return type === 'follow' ? 1 : (5 * r) / (2 - 2 * r);
+}
+
 const CURVE_SEGS = 6;
 /** Roll-out share of a ball launched without spin, including its initial slide.
  * https://drdavepoolinfo.com/technical_proofs/TP_4-1.pdf
@@ -175,14 +177,13 @@ const caromUnits = new WeakMap<ShotGeometry, Partial<Record<ShotType, CaromUnit>
  * scales linearly with the free-cloth travel equivalent of the impact energy.
  */
 function caromUnit(g: ShotGeometry, type: ShotType): CaromUnit | null {
-  const r = signedRollShare(type);
   // Stun slides straight down the tangent.
-  if (r === 0) return null;
+  if (type === 'stop' || type === 'stun') return null;
   const cached = caromUnits.get(g);
   if (cached?.[type]) return cached[type];
   const s = Math.sin(g.cut);
   const c = Math.cos(g.cut);
-  const k = (5 * r) / (2 - 2 * r);
+  const k = contactRoll(type);
   const q = Math.hypot((1 - k) * s, k * c);
   const pts: Vec[] = [];
   let arc = 0;
@@ -249,13 +250,23 @@ export function minCueTravel(g: ShotGeometry, type: ShotType): number {
   return cueDistanceShare(g, type) * minimumHit(g);
 }
 
+/** Free-cloth travel at the softest achievable pot without sidespin. */
+export function minStrokeTravel(g: ShotGeometry, type: ShotType): number {
+  return cueDistanceShare(g, type) * minimumStrokeHit(g, type);
+}
+
+function minimumStrokeHit(g: ShotGeometry, type: ShotType): number {
+  return Math.max(minimumHit(g), minimumContactHit(g.dCueGhost, contactRoll(type), 0));
+}
+
 function minimumHit(g: ShotGeometry): number {
   return g.dBallPocket * POCKET_PACE / (SLIDING_DISTANCE_SHARE * Math.cos(g.cut) ** 2);
 }
 
 /** Convert cushion-adjusted cue travel to impact energy and object-ball roll-out. */
 export function shotPower(g: ShotGeometry, type: ShotType) {
-  const minimum = minimumHit(g);
+  // A stop can carry more energy without changing its landing.
+  const minimum = type === 'stop' ? minimumStrokeHit(g, type) : minimumHit(g);
   const share = cueDistanceShare(g, type);
   const cos2 = Math.cos(g.cut) ** 2;
   return {
@@ -264,6 +275,17 @@ export function shotPower(g: ShotGeometry, type: ShotType) {
       : Math.max(minimum, travel / Math.max(share, 1e-12)),
     objectRollout: (hit: number) => hit * SLIDING_DISTANCE_SHARE * cos2,
   };
+}
+
+/** Verify the exact cushion-adjusted hit before a Route enters the Pattern. */
+export function strokeForRoute(
+  g: ShotGeometry, type: ShotType, sidespin: Sidespin, powerTravel: number, hitMax: number,
+) {
+  if ((type === 'stop' && !isStraight(g)) || (type === 'stun' && isStraight(g))) return null;
+  const power = shotPower(g, type);
+  if (!Number.isFinite(powerTravel) || powerTravel + 1e-9 < power.minTravel) return null;
+  const hit = power.hitDistance(powerTravel);
+  return strokeForContact(g.dCueGhost, hit, contactRoll(type), sidespin, hitMax);
 }
 
 /** Impact energy in equivalent rolling inches. cueTravel includes cushion losses. */

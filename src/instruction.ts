@@ -1,12 +1,14 @@
 import { cross, sub } from './geometry';
-import { MODERATE_SIDESPIN, type Sidespin } from './shots';
+import { contactRoll, MODERATE_SIDESPIN, type Sidespin } from './shots';
+import { launchSpin } from './stroke';
 import type { PlannedShot } from './solver';
 
-type Stroke = Pick<PlannedShot, 'type' | 'sidespin'>;
+type Stroke = Pick<PlannedShot, 'type' | 'sidespin' | 'stroke'>;
 type FocusShot = Stroke & Pick<PlannedShot, 'ball' | 'cuePos' | 'ghost' | 'cutDeg' | 'rails' | 'travel'>;
 
 const shotNames = {
-  draw: 'Draw', follow: 'Follow', lowTouch: 'Touch of low', stop: 'Stop', stun: 'Stun',
+  draw: 'Draw', follow: 'Follow', lowTouch: 'Touch of low',
+  runThrough: 'Stun-run-through', stop: 'Stop', stun: 'Stun',
 };
 
 export function spinName(sidespin: Sidespin): string {
@@ -16,9 +18,14 @@ export function spinName(sidespin: Sidespin): string {
   return `${amount} ${sidespin > 0 ? 'right' : 'left'} spin`;
 }
 
+// A slight draw at contact can require a much lower hit on the cue ball.
+export function isDragDraw(shot: Stroke): boolean {
+  return shot.type === 'lowTouch' && launchSpin(shot.stroke.height, shot.sidespin).roll <= contactRoll('draw');
+}
+
 export function shotName(shot: Stroke): string {
   const spin = spinName(shot.sidespin);
-  const name = shot.type ? shotNames[shot.type] : 'Pot';
+  const name = isDragDraw(shot) ? 'Drag draw' : shot.type ? shotNames[shot.type] : 'Pot';
   return spin ? `${name} with ${spin}` : name;
 }
 
@@ -32,7 +39,7 @@ export function shotInstruction(shot: FocusShot, nextBall: number | undefined): 
   const aim = degrees ? `Cut ${degrees}° ${turn > 0 ? 'left' : 'right'}` : 'Hit straight on';
   if (!shot.type) return `${aim}.`;
 
-  const stroke = shot.type === 'lowTouch' ? 'a touch of low' : shotNames[shot.type].toLowerCase();
+  const stroke = isDragDraw(shot) ? 'drag draw' : shot.type === 'lowTouch' ? 'a touch of low' : shotNames[shot.type].toLowerCase();
   const spin = spinName(shot.sidespin);
   const rails = shot.rails === 1 ? ' off one rail' : shot.rails ? ` off ${shot.rails} rails` : '';
   const target = nextBall ? ` for the ${nextBall}` : '';

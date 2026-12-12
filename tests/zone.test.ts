@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { vec, add, scale, rotate } from '../src/geometry';
+import { vec, add, dist, scale, rotate } from '../src/geometry';
 import { pocketById, POCKETS, BALL_R, TABLE_W, TABLE_H } from '../src/table';
 import { zoneContext, zoneValue, zonePolygons, railAway, railExcluded, RAIL_MARGIN } from '../src/zone';
 import { shotGeometry, departureDir, ShotType } from '../src/shots';
@@ -15,6 +15,12 @@ describe('position zone', () => {
 
     const blocked = zoneContext(ball, ts, [vec(50, 15)]);
     expect(zoneValue(vec(50, 10), blocked, INTERMEDIATE)).toBe(0);
+  });
+
+  it('keeps a leave where only stun-run-through reaches the next target', () => {
+    const target = vec(31, 29);
+    const zone = zoneContext(ball, ts, [], [], p => dist(p, target) < 2.5 ? 1 : 0);
+    expect(zoneValue(vec(54, 8), zone, INTERMEDIATE)).toBeGreaterThan(0);
   });
 
   it('zero when the ball-to-pocket line is blocked', () => {

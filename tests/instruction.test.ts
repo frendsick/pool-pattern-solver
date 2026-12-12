@@ -4,7 +4,7 @@ import { shotInstruction, shotName } from '../src/instruction';
 
 const shot = {
   cuePos: vec(10, 10), ghost: vec(20, 10), ball: { num: 8, pos: vec(22, 11) },
-  type: 'follow', sidespin: 0, cutDeg: 26.56, rails: 0, travel: 18.4,
+  type: 'follow', stroke: { height: 0.4, speed: 1 }, sidespin: 0, cutDeg: 26.56, rails: 0, travel: 18.4,
 } as const;
 
 it('gives the shooter a cut direction and post-contact distance on direct shots', () => {
@@ -12,7 +12,7 @@ it('gives the shooter a cut direction and post-contact distance on direct shots'
 });
 
 it('distinguishes cut direction from sidespin and keeps the rail count', () => {
-  const low = { ...shot, ball: { num: 8, pos: vec(22, 9) }, type: 'lowTouch', sidespin: -0.5, rails: 1 } as const;
+  const low = { ...shot, ball: { num: 8, pos: vec(22, 9) }, type: 'lowTouch', stroke: { height: -0.15, speed: 2 }, sidespin: -0.5, rails: 1 } as const;
   expect(shotName(low)).toBe('Touch of low with moderate left spin');
   expect(shotInstruction(low, 9)).toBe(
     'Cut 27° right with a touch of low and moderate left spin.\nSend the cue ball 18″ off one rail for the 9.',
@@ -40,4 +40,11 @@ it('names light and firm spin in the shot picker and instructions', () => {
     expect(shotName(railShot)).toContain(name);
     expect(shotInstruction(railShot, 9)).toContain(name);
   }
+});
+
+it('names the stroke needed to retain slight backspin after a low hit', () => {
+  const drag = { ...shot, type: 'lowTouch', stroke: { height: -0.35, speed: 2 } } as const;
+  expect(shotName(drag)).toBe('Drag draw');
+  expect(shotInstruction(drag, 9)).toContain('with drag draw');
+  expect(shotName({ ...drag, type: 'runThrough' })).toBe('Stun-run-through');
 });

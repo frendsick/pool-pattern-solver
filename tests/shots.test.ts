@@ -117,7 +117,11 @@ describe('hitDistance', () => {
   });
 
   it('a stop still supplies the object ball with pocket pace', () => {
-    expect(hitDistance(gAt(0), 'stop', 0)).toBeCloseTo(31.25 / (26.2 / 49), 6);
+    const g = gAt(0);
+    const pocketPace = 31.25 / (26.2 / 49);
+    expect(hitDistance({ ...g, dCueGhost: 6 }, 'stop', 0)).toBeCloseTo(pocketPace, 6);
+    // Over 20 inches a stroke at pocket pace would be rolling by contact.
+    expect(hitDistance(g, 'stop', 0)).toBeCloseTo(400 / 3, 6);
   });
 });
 

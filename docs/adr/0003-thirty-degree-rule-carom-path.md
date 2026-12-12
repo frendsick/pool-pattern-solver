@@ -41,3 +41,20 @@ with the table. This is exact under the mirror-law abstraction.
   draw/low with the legacy sin²+k²cos² speed share. Physics says draw keeps
   less tangent speed (5/9). Recalibrating draw is a separate decision that is
   flagged but not taken.
+
+## Amendment for [#50](https://github.com/frendsick/pool-pattern-solver/issues/50)
+
+The slide parabola and the approach now share the same target spin
+`Rω/v` at contact. During the approach, sliding friction changes the
+surface speed from spin by 2.5 times the change in translational speed
+in the opposite direction. Once the ball rolls, rolling friction applies
+over the remaining distance. Stun-run-through uses a quarter of natural
+roll as a representative intermediate state.
+
+The carom still scales with impact energy for each target spin. The
+solver checks the required launch after accounting for cushion losses.
+A straight stop can use a firmer hit to retain stun without moving the
+leave. For a moving cue ball, a firmer impact changes the travel, so
+the solver must check the new path. Both draw and follow now use the
+slide arc and rolling distance to price the hit. This supersedes the
+legacy draw pricing described above.

@@ -9,7 +9,7 @@ import { angleDelta, banks, consequence, measured, pockets, rebounds, shots,
 const routes = shots();
 const paths = banks();
 const approaches = pockets();
-const inputs = [...routes, ...paths, ...approaches, ...measured].map(c => c.impact);
+const inputs = [...routes.map(c => c.launch), ...[...paths, ...approaches, ...measured].map(c => c.impact)];
 const results: Reference[] = JSON.parse(execFileSync('python', ['scripts/pooltool_reference.py'], {
   input: JSON.stringify(inputs), encoding: 'utf8',
 }));
@@ -28,11 +28,14 @@ function rails({ sequence, actual, angles }: ReturnType<typeof rebounds>) {
 }
 
 console.log('Solver minus pooltool. Speeds in m/s, angles in degrees, rest error in inches.');
-console.log('Shot | spin | impact | departure | separation speed delta | rails and rebound deltas | rest | 8 | consequence');
+console.log('Shot | side / tip limit | height/R | launch | impact | impact roll | impact speed delta | roll delta | departure | separation speed delta | rails and rebound deltas | rest | 8 | consequence');
 for (const c of routes) {
   const ref = results.shift()!;
   const departure = ref.departure!;
-  console.log([c.name, c.impact.spin, c.impact.speed.toFixed(3), angleDelta(c.tangent, departure).toFixed(1),
+  console.log([c.name, c.impact.spin, c.stroke.height.toFixed(3), c.launch.speed.toFixed(3),
+    c.impact.speed.toFixed(3), c.impact.roll.toFixed(3),
+    (c.impact.speed - ref.contact!.speed).toFixed(5), (c.impact.roll - ref.contact!.roll).toFixed(5),
+    angleDelta(c.tangent, departure).toFixed(1),
     (c.separation - departure.speed).toFixed(3), rails(rebounds(c.trace, ref)), rest(c, ref),
     c.pocket + '/' + (ref.pots.eight ?? 'miss'), consequence(c, ref)].join(' | '));
   if (c.plan && !ref.pots.cue) {

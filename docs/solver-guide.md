@@ -78,9 +78,10 @@ are cue-ball positions where the next ball can be potted and the cue ball can
 still be moved toward what the rest of the rack requires. The drawn zones and
 route search share the same backward-gated value surfaces.
 
-Routes use an analytic cue-ball model. Shot type fixes the vertical spin at
-contact, and travel is the chosen geometric path length. A stop requires a
-straight hit. Follow and draw start on the tangent and curve during sliding.
+Routes use an analytic cue-ball model. A Shot Type specifies the target
+spin at contact. The solver uses launch speed, approach distance, and
+the available tip offset to check that the stroke can produce that spin
+at the required speed. A stop requires a straight hit. Follow and draw start on the tangent and curve during sliding.
 The required hit and minimum pot pace use the same slide-to-roll energy model
 for both balls.
 
@@ -145,8 +146,8 @@ reliability, landing spread, and zone feasibility:
 - `drawRailRoom`: first-rail room needed for draw and touch-of-low.
 - `handDirEase`: direction-error reduction for routes played from ball in hand.
 - `hitComfort` and `hitMax`: hit-power comfort range and hard ceiling, in
-  physical equivalent rolling inches. Calibrate these against impact speeds
-  and cloth rolling resistance when changing the energy model.
+  equivalent rolling inches. The power price uses impact energy. The ceiling
+  also limits launch energy before cloth losses.
 
 `potProbability` accepts the object ball's unobstructed roll-out. A faster
 arrival narrows the effective pocket margin. `potPaceFactor` converts the
@@ -166,7 +167,7 @@ inline separately:
 
 - `routeEase`: a position route's execution price at a chosen travel. It combines
   reliability x draw rail-room x rail-route x hit-power x pot-pace adjustment,
-  zero below the energy required to pot. Used by the route search (route.ts)
+  zero outside the achievable impact range or below pot pace. Used by the route search (route.ts)
   and the gate (zone.ts onwardControl).
 - `walkExit`: walks a traced exit path off the ghost as a generator, yielding
   one priced step per `step` inches. It shares `exitEase` with `routeEase`.
@@ -174,7 +175,7 @@ inline separately:
   and power conversion across travel samples. The route search collects all
   steps, while the gate reduces to a running max with early stop. Both share the
   locus walk. The exact-curve walk (route.ts exactCurveSamples) still retraces per
-  travel but prices via `routeEase`.
+  travel and shares `exitEase` across those samples.
 
 ### Table And Pocket Geometry
 
@@ -208,12 +209,32 @@ parameters, separate from physical mouth width.
 
 ### Shot Physics
 
-Authoritative source: [src/shots.ts](../src/shots.ts).
+[src/stroke.ts](../src/stroke.ts) owns the approach to contact.
 
-These parameters define the idealized cue-ball physics used by both route
+- `contactAt` advances the launch speed and vertical spin through sliding
+  and rolling. The friction coefficients set the decelerations and their
+  ratio also sets the slide distance after contact.
+- `TIP_LIMIT` is the maximum combined tip offset in ball radii.
+  `launchSpin` uses the impulse of a level cue to convert offsets to
+  surface speeds relative to the cue ball's launch speed.
+- `minimumContactHit` and `maximumContactHit` bound the impact energies
+  for a given approach, spin, and launch ceiling. Route search and onward
+  control use these bounds when pricing an exit.
+- `strokeForContact` inverts the approach and checks the resulting stroke
+  with `contactAt`. [src/shots.ts](../src/shots.ts) calls it through
+  `strokeForRoute` on the exact trace before a candidate enters the beam
+  or wins final-ball selection. `PlannedShot.stroke` carries the launch
+  speed and tip height. Playback timing remains kinematic.
+
+In [src/shots.ts](../src/shots.ts), these parameters define the idealized cue-ball physics used by both route
 search and zone onward-control checks:
 
-- `ShotType`: the set of available vertical cue-ball actions.
+- `ShotType` and `MOVING_SHOTS` define the vertical actions at contact.
+  `contactRoll` maps each action to the target spin used by the approach
+  and carom. Stun-run-through uses partial forward roll and the stun
+  estimates for execution errors. Coarse Route screening omits this extra
+  option. `isDragDraw` in [src/instruction.ts](../src/instruction.ts)
+  names a touch of low that starts with at least the backspin of a draw.
 - `SIDESPINS`, `Sidespin`, and `MODERATE_SIDESPIN`: the left/right spin
   control axis composed with ShotType. Values are normalized by maximum
   practical side offset. Search starts with no spin, then tries light,
@@ -224,7 +245,7 @@ search and zone onward-control checks:
 - `LOW_TOUCH`: how far the touch-of-low action sits between stun and draw.
 - `POCKET_PACE`: object-ball roll-out margin as a multiplier of the
   ball-to-pocket distance, shared by minimum travel and playback.
-- `SLIDE_ROLL_RATIO`: slide-to-roll friction ratio for curved carom paths.
+- `SLIDE_ROLL_RATIO` comes from the approach model and sets the relative length of the carom slide.
 - `CURVE_SEGS`: polyline resolution for the slide-phase curve.
 - `signedRollShare`: the calibrated ratio of aim and tangent coefficients
   that determines the final carom direction.
@@ -380,11 +401,15 @@ and position expectation:
 - `LANDING_RAIL_INSET`: strict-pass clearance from awkward rail-band landings.
 - `SCRATCH_MARGIN`: near-pocket scratch-risk margin.
 - `zoneTargets`: which pockets are eligible for the next ball.
-- `routeCandidates`: stop/follow/stun/low/draw candidate enumeration. Rail Routes
-  compete with and without sidespin even when the natural rebound is usable.
+- `routeCandidates` considers stops and the actions in `MOVING_SHOTS`,
+  including stun-run-through. Rail Routes compete with and without
+  sidespin even when the natural rebound is usable.
   Direct and final-ball Routes use no sidespin. Also owns
   effective-value bars, interval selection, deep-end landing candidates,
   simple-route comparison for redundant rail-follow, and route ease.
+  `intervalBar` takes the lower value of each adjacent pair and sets
+  the relative bar from the best pair. A lone speed cannot form an
+  interval. Excluded samples break the pair. A stop needs no interval.
   A higher peak with spin can raise the strict bar for spin Routes only.
   Natural Routes keep their original bar until landing uncertainty is priced.
 - `expectedNextPot`: landing-spread quadrature used for final position value.
@@ -394,7 +419,9 @@ and position expectation:
   mouths.
 - `finalSafetyRoute`: the final ball's Route. It has no next Position Window,
   so it is chosen for safety by enumerating every open pocket x shot type at
-  minimal natural travel (`minCueTravel`, a soft position-free stroke). Stop is
+  pot pace (`minCueTravel`). If the approach requires more speed to retain
+  spin, try the longer travel from `minStrokeTravel` unless cushion losses
+  already require that much energy. Stop is
   offered only on a straight cut and lands at the contact point, as it
   does earlier in the pattern. Its forward trace estimates scratch risk from
   residual roll and does not move the intended landing. The route maximizes
