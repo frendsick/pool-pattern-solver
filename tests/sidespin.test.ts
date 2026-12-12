@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { vec, norm, dist } from '../src/geometry';
+import { vec, norm, dist, sub, scale } from '../src/geometry';
 import { pocketById, Layout, MAX_Y, MIN_Y, TABLE_W } from '../src/table';
-import { shotGeometry, minCueTravel, tracePath } from '../src/shots';
+import { SIDESPINS, shotGeometry, minCueTravel, tracePath } from '../src/shots';
 import {
   directionSigma,
   INTERMEDIATE,
@@ -29,6 +29,22 @@ describe('sidespin cue-ball model', () => {
     expect(pattern.shots[1].pocket).toBe(natural.shots[1].pocket);
     expect(pattern.shots[1].cutDeg).toBeLessThan(10);
     expect(pattern.score).toBeGreaterThan(natural.score);
+  });
+
+  it('chooses less spin from farther back on the same cut line', () => {
+    const eight = vec(74, 15);
+    const layout = { seed: 0, balls: [
+      { num: 8, pos: eight },
+      { num: 9, pos: vec(67, 40) },
+    ] };
+    const g = shotGeometry(vec(53, 20), eight, pocketById('BR'))!;
+    const opening = (distance: number) => {
+      const cue = sub(g.ghost, scale(g.cueDir, distance));
+      return solveFromCue(layout, INTERMEDIATE, 0, cue)!.shots[0];
+    };
+    const route = { type: 'follow', pocket: { id: 'BR' }, rails: 1 };
+    expect(opening(10)).toMatchObject({ ...route, sidespin: 0.5 });
+    expect(opening(40)).toMatchObject({ ...route, sidespin: 0.25 });
   });
 
   it('values onward position that only a spin-assisted rebound reaches', () => {
@@ -77,11 +93,27 @@ describe('sidespin cue-ball model', () => {
     expect(left.end.x).toBeCloseTo(start.x - oneDiamond, 1);
   });
 
+  it('eases short approaches without easing rebound uncertainty', () => {
+    const reliability = (d: number) => sidespinReliability(0.5, d, INTERMEDIATE);
+    const reference = INTERMEDIATE.sidespinReferenceDistance;
+    expect(reliability(reference / 2) ** 2).toBeCloseTo(INTERMEDIATE.sidespinReliability);
+    expect(reliability(10)).toBeGreaterThan(reliability(25));
+    expect(reliability(25)).toBeGreaterThan(reliability(50));
+    expect(reliability(80)).toBe(reliability(reference));
+    expect(sidespinReliability(-0.25, 10, INTERMEDIATE)).toBeGreaterThan(reliability(10));
+    expect(sidespinReliability(-0.625, 10, INTERMEDIATE)).toBeLessThan(reliability(10));
+    expect(SIDESPINS).toEqual([0, -0.25, 0.25, -0.5, 0.5, -0.625, 0.625]);
+    const spread = (d: number) => directionSigma('follow', 1, INTERMEDIATE, d, undefined, false, 0.5);
+    expect(spread(10)).toBe(spread(50));
+    expect(spread(10) - directionSigma('follow', 1, INTERMEDIATE, 10))
+      .toBeCloseTo(INTERMEDIATE.sidespinRailDirSigma);
+  });
+
   it('prices half-maximum sidespin and adds rebound direction uncertainty', () => {
     const g = shotGeometry(vec(40, 10), vec(50, 25), pocketById('TS'))!;
     const travel = Math.max(30, minCueTravel(g, 'follow'));
-    expect(sidespinReliability(0, INTERMEDIATE)).toBe(1);
-    expect(sidespinReliability(0.5, INTERMEDIATE)).toBe(INTERMEDIATE.sidespinReliability);
+    expect(sidespinReliability(0, 10, INTERMEDIATE)).toBe(1);
+    expect(sidespinReliability(0.5, 50, INTERMEDIATE)).toBe(INTERMEDIATE.sidespinReliability);
     expect(routeEase(g, 'follow', 0.5, travel, 1, 20, INTERMEDIATE)).toBeLessThan(
       routeEase(g, 'follow', 0, travel, 1, 20, INTERMEDIATE),
     );
@@ -131,8 +163,8 @@ describe('sidespin cue-ball model', () => {
       explanation: '',
     };
     const next = { ...shot, ball: { num: 8, pos: vec(70, 25) }, sidespin: 0 as const };
-    expect(explainShot(shot, next, false, INTERMEDIATE)).toContain('right spin');
+    expect(explainShot(shot, next, false, INTERMEDIATE)).toContain('moderate right spin');
     expect(explainShot({ ...shot, sidespin: -0.5 }, next, false, INTERMEDIATE))
-      .toContain('left spin');
+      .toContain('moderate left spin');
   });
 });

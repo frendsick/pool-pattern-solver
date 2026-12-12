@@ -25,7 +25,7 @@ import { SkillProfile } from './skill';
 import { zoneContext, zoneValue } from './zone';
 import { ValueSurface, zoneInputsForBall } from './value';
 import { MAX_ROUTE } from './route';
-import type { ZoneTarget } from './route';
+import type { SearchMode, ZoneTarget } from './route';
 import type { Node } from './solver';
 
 /**
@@ -114,6 +114,7 @@ export function initialNodes(
   skill: SkillProfile,
   surfaces: (ValueSurface | null)[],
   nextTargets: ZoneTarget[] = [],
+  mode: SearchMode = 'full',
 ): Node[] {
   const first = layout.balls[0];
   const { obstacles: others, gate } = zoneInputsForBall(layout.balls, 0, surfaces);
@@ -138,7 +139,7 @@ export function initialNodes(
     const zc = zoneContext(first.pos, pocket, others);
     if (!zc.ballPathClear) continue;
     const zcGated = gate
-      ? zoneContext(first.pos, pocket, others, [], gate)
+      ? zoneContext(first.pos, pocket, others, [], gate, mode)
       : zc;
     const aim = norm(sub(pocket.target, first.pos));
     const aimBack = scale(aim, -1);

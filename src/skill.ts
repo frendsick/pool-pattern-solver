@@ -8,11 +8,10 @@ import {
   ShotGeometry,
   ShotType,
   Sidespin,
-  MAX_MODELED_SIDESPIN,
+  MODERATE_SIDESPIN,
   approachDeviation,
   signedRollShare,
-  minCueTravel,
-  hitDistance,
+  shotPower,
   POCKET_PACE,
   objectTravel,
   cushionRetention,
@@ -109,9 +108,11 @@ export interface SkillProfile {
    * cue-to-ball distance (see routeReliability).
    */
   typeReliability: Record<ShotType, number>;
-  /** Clean execution reliability for half-maximum sidespin. */
+  /** Clean execution reliability for moderate spin at the reference distance. */
   sidespinReliability: number;
-  /** Extra rebound-direction error per cushion for half-maximum sidespin. */
+  /** Cue travel before contact, in inches, where the full sidespin cost applies. */
+  sidespinReferenceDistance: number;
+  /** Extra rebound-direction error per cushion for moderate sidespin. */
   sidespinRailDirSigma: number;
   /**
    * Draw (and, half as much, a touch of low) needs the cue ball to have room
@@ -170,6 +171,7 @@ export const INTERMEDIATE: SkillProfile = {
   positionTravelScale: 45,
   typeReliability: { stop: 0.99, follow: 0.98, lowTouch: 0.96, stun: 0.93, draw: 0.85 },
   sidespinReliability: 0.85,
+  sidespinReferenceDistance: 40,
   sidespinRailDirSigma: deg(1.4),
   drawRailRoom: 10,
   handDirEase: 0.5,
@@ -224,21 +226,28 @@ export function potProbability(
   g: ShotGeometry, pocket: Pocket, skill: SkillProfile,
   objectRollout = g.dBallPocket * POCKET_PACE,
 ): number {
-  if (g.cut >= skill.maxCut) return 0;
-  if (g.cut >= skill.comfortCut && g.dCueGhost > skill.thinCutMaxDist) return 0;
+  return potAtPace(g, pocket, skill)(objectRollout);
+}
+
+// Reuse the aim distribution and pocket geometry across the speeds of one shot.
+function potAtPace(g: ShotGeometry, pocket: Pocket, skill: SkillProfile) {
+  if (g.cut >= skill.maxCut) return () => 0;
+  if (g.cut >= skill.comfortCut && g.dCueGhost > skill.thinCutMaxDist) return () => 0;
   const dev = approachDeviation(g.aim, pocket);
-  if (dev >= effectiveAcceptance(pocket, g.dBallPocket)) return 0;
-  const pace = Math.max(1, objectRollout / (g.dBallPocket * POCKET_PACE));
-  // ponytail: calibrated jaw margin, use measured pocket data for table-specific tuning.
-  const paceWidth = FAST_POCKET_WIDTH + (1 - FAST_POCKET_WIDTH) / Math.sqrt(pace);
-  const wEff = pocket.halfWidth * Math.pow(Math.cos(dev), 0.7) * paceWidth;
-  const allowedObError = Math.atan(wEff / Math.max(g.dBallPocket, 2 * BALL_R));
+  if (dev >= effectiveAcceptance(pocket, g.dBallPocket)) return () => 0;
+  const width = pocket.halfWidth * Math.pow(Math.cos(dev), 0.7);
   const amplification = Math.max(g.dCueGhost, 2 * BALL_R) / (2 * BALL_R * Math.cos(g.cut));
   // Cuts past the sweet spot (~30 deg) get gradually harder beyond what the
   // geometric 1/cos amplification gives: contact-point precision drops off.
   const cutEase = 1 + skill.cutGrowth * Math.max(0, g.cut - skill.cutSweetMax);
   const obSigma = Math.hypot(skill.aimSigma * amplification * cutEase, skill.throwSigma);
-  return erf(allowedObError / (obSigma * Math.SQRT2));
+  return (rollout: number) => {
+    const pace = Math.max(1, rollout / (g.dBallPocket * POCKET_PACE));
+    // The jaw margin is approximate until table-specific measurements are available.
+    const paceWidth = FAST_POCKET_WIDTH + (1 - FAST_POCKET_WIDTH) / Math.sqrt(pace);
+    const allowedObError = Math.atan(width * paceWidth / Math.max(g.dBallPocket, 2 * BALL_R));
+    return erf(allowedObError / (obSigma * Math.SQRT2));
+  };
 }
 
 /**
@@ -320,11 +329,15 @@ export function routeReliability(
 }
 
 function sidespinScale(sidespin: Sidespin): number {
-  return Math.abs(sidespin) / MAX_MODELED_SIDESPIN;
+  return Math.abs(sidespin) / MODERATE_SIDESPIN;
 }
 
-export function sidespinReliability(sidespin: Sidespin, skill: SkillProfile): number {
-  return sidespin === 0 ? 1 : Math.pow(skill.sidespinReliability, sidespinScale(sidespin));
+export function sidespinReliability(sidespin: Sidespin, shotDist: number, skill: SkillProfile): number {
+  if (sidespin === 0) return 1;
+  // Ease the stroke on short approaches. Keep the existing long-shot cost
+  // until measured execution data supports extrapolating beyond it.
+  const distance = Math.min(1, shotDist / skill.sidespinReferenceDistance);
+  return Math.pow(skill.sidespinReliability, sidespinScale(sidespin) * distance);
 }
 
 /**
@@ -367,25 +380,36 @@ export function routeEase(
   skill: SkillProfile,
   powerTravel = travel,
 ): number {
-  if (powerTravel + 1e-9 < minCueTravel(g, type)) return 0;
-  const railFac = rails === 0 ? 1 : drawRailFactor(type, firstRailDist, skill);
-  return (
-    routeReliability(type, g.dCueGhost, skill) *
-    sidespinReliability(sidespin, skill) *
-    railFac *
-    railRouteFactor(type, g.cut, rails, skill) *
-    powerFactor(hitDistance(g, type, powerTravel), skill) *
-    potPaceFactor(g, type, powerTravel, skill)
-  );
+  return exitEase(g, type, sidespin, firstRailDist, skill)(rails, powerTravel);
+}
+
+// Only the rail count and required power change along a traced exit.
+function exitEase(
+  g: ShotGeometry, type: ShotType, sidespin: Sidespin,
+  firstRailDist: number | null, skill: SkillProfile,
+) {
+  const power = shotPower(g, type);
+  const reliability = routeReliability(type, g.dCueGhost, skill) *
+    sidespinReliability(sidespin, g.dCueGhost, skill);
+  const railFac = drawRailFactor(type, firstRailDist, skill);
+  const pot = potAtPace(g, g.pocket, skill);
+  const soft = pot(g.dBallPocket * POCKET_PACE);
+  return (rails: number, powerTravel: number) => {
+    if (powerTravel + 1e-9 < power.minTravel || soft <= 0) return 0;
+    const hit = power.hitDistance(powerTravel);
+    return reliability * (rails === 0 ? 1 : railFac) *
+      railRouteFactor(type, g.cut, rails, skill) * powerFactor(hit, skill) *
+      (pot(power.objectRollout(hit)) / soft);
+  };
 }
 
 /** Adjust the pot already priced at pocket pace to the route's actual hit. */
 export function potPaceFactor(
   g: ShotGeometry, type: ShotType, powerTravel: number, skill: SkillProfile,
 ): number {
-  const soft = potProbability(g, g.pocket, skill);
-  return soft > 0
-    ? potProbability(g, g.pocket, skill, objectTravel(g, type, powerTravel)) / soft : 0;
+  const pot = potAtPace(g, g.pocket, skill);
+  const soft = pot(g.dBallPocket * POCKET_PACE);
+  return soft > 0 ? pot(objectTravel(g, type, powerTravel)) / soft : 0;
 }
 
 /** One priced step of a walked exit path, see {@link walkExit}. */
@@ -426,6 +450,7 @@ export function* walkExit(
   step: number,
   includeSegStart: boolean,
 ): Generator<ExitStep> {
+  const ease = exitEase(g, type, sidespin, firstSeg, skill);
   let s = 0; // cumulative travel at the start of the segment
   let power = 0;
   let retention = 1;
@@ -452,7 +477,7 @@ export function* walkExit(
         point: add(a, scale(d, t)),
         rails: i,
         dirAt: d,
-        ease: routeEase(g, type, sidespin, travel, i, firstSeg, skill, (power + t / retention) / eta),
+        ease: ease(i, (power + t / retention) / eta),
       };
     }
     s += segLen;

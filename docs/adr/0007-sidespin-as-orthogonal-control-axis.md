@@ -20,10 +20,16 @@ Represent sidespin as a normalized signed amount:
 - negative means left spin.
 - `1.0` means maximum practical side offset near the miscue limit.
 
-The first modeled amounts are `-0.5`, `0`, and `0.5`, where `0.5` is half of
-maximum practical sidespin. Maximum sidespin is deliberately omitted from the
-first search vocabulary because ordinary pattern play should not need it for
-good run-outs.
+Route search offers light, moderate, and firm spin in either direction.
+Moderate spin represents roughly one tip, and firm spin just over one tip.
+These are teaching cues. The exact offset depends on tip size and shape.
+Maximum spin stays outside ordinary pattern play.
+
+The Skill Profile prices moderate spin at a reference approach distance.
+Shorter approaches reduce the execution cost because a small aim error has
+less distance to move the cue ball off line. Extra uncertainty at the rail
+still depends on the spin amount. Adding a firmer stroke does not change
+the reference for either calculation.
 
 The first implementation models sidespin only through cushion rebound. Known
 full effects of sidespin include squirt, swerve, object-ball throw, and changed
@@ -65,7 +71,7 @@ odd explanations before the safety value is well calibrated.
   of adding `leftFollow`, `rightDraw`, or similar shot types.
 - Code should name the field `sidespin`, not `side`, so the implementation
   matches the domain term directly.
-- Player-facing explanations use "left spin" and "right spin".
+- Instructions and explanations name the amount and direction of spin.
 - Direct no-rail routes use `0` sidespin in the first implementation because
   rebound-only sidespin has no modeled benefit before a cushion.
 - The rebound model is best read as a pattern-play control vocabulary, not as a

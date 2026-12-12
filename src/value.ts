@@ -21,7 +21,7 @@
 import { Vec } from './geometry';
 import { Ball, Layout, MIN_X, MAX_X, MIN_Y, MAX_Y, POCKETS } from './table';
 import { SkillProfile } from './skill';
-import { NextValueFn, zoneContext, zoneValue } from './zone';
+import { NextValueFn, SearchMode, zoneContext, zoneValue } from './zone';
 
 /**
  * Grid pitch, inches — matches scanFan's radial step, so zone features at
@@ -76,6 +76,7 @@ function buildSurface(
   next: NextValueFn | undefined,
   skill: SkillProfile,
   gridStep: number,
+  mode: SearchMode,
 ): ValueSurface {
   const spanX = MAX_X - MIN_X;
   const spanY = MAX_Y - MIN_Y;
@@ -86,7 +87,7 @@ function buildSurface(
   // One gated context per open pocket, shared by every cell: onward control
   // is memoized per context (cachedOnwardControl), so the cells repay it.
   const zones = POCKETS.map((p) =>
-    zoneContext(ball.pos, p, obstacles, [], next),
+    zoneContext(ball.pos, p, obstacles, [], next, mode),
   ).filter((z) => z.ballPathClear);
   const grid = new Float32Array(nx * ny);
   let peak = 0;
@@ -117,13 +118,14 @@ export function buildSurfaces(
   balls: Ball[],
   skill: SkillProfile,
   gridStep = GRID_STEP,
+  mode: SearchMode = 'full',
 ): (ValueSurface | null)[] {
   const out: (ValueSurface | null)[] = balls.map(() => null);
   // Descending build: when ball i is reached, out[i+1] is already filled, so
   // zoneInputsForBall reads the same gate the old `next` local carried.
   for (let i = balls.length - 1; i >= 1; i--) {
     const { obstacles, gate } = zoneInputsForBall(balls, i, out);
-    out[i] = buildSurface(balls[i], obstacles, gate, skill, gridStep);
+    out[i] = buildSurface(balls[i], obstacles, gate, skill, gridStep, mode);
   }
   return out;
 }

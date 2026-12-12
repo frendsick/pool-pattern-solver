@@ -2,6 +2,7 @@
 // one-sentence description of the pocket, route, and position play.
 
 import { dist } from './geometry';
+import { spinName } from './instruction';
 import { ShotType, Sidespin } from './shots';
 import { SkillProfile, distanceSigma } from './skill';
 import type { PlannedShot } from './solver';
@@ -25,9 +26,7 @@ function railsPhrase(rails: number): string {
 }
 
 function spinPhrase(sidespin: Sidespin): string {
-  if (sidespin > 0) return ' with right spin';
-  if (sidespin < 0) return ' with left spin';
-  return '';
+  return sidespin === 0 ? '' : ` with ${spinName(sidespin)}`;
 }
 
 function entryPhrase(entryDeg: number | null, margin: number): string {

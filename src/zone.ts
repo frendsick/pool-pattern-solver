@@ -45,7 +45,10 @@ export const RAIL_AWAY_GATE = 0.35;
 /** Gate target for onward control: value of a cue position for what FOLLOWS. */
 export type NextValueFn = (p: Vec) => number;
 
+export type SearchMode = 'full' | 'screen' | 'screenSpin';
+
 export interface ZoneContext {
+  mode: SearchMode;
   ball: Vec;
   pocket: Pocket;
   /** Other balls on the table at the moment of that shot. */
@@ -77,8 +80,10 @@ export function zoneContext(
   obstacles: Vec[],
   next: ZoneContext[] = [],
   nextValue?: NextValueFn,
+  mode: SearchMode = 'full',
 ): ZoneContext {
   return {
+    mode,
     ball,
     pocket,
     obstacles,
@@ -243,7 +248,7 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
     // Try the natural route first. A spin exit can only improve control
     // after a cushion, and only up to its own execution ceiling.
     for (const sidespin of SIDESPINS) {
-      const spinCap = cap * sidespinReliability(sidespin, skill);
+      const spinCap = cap * sidespinReliability(sidespin, g.dCueGhost, skill);
       if (spinCap <= best) continue;
       const tr = tracePath(g.ghost, locus.dir, CONTROL_RANGE * locus.eta, z.obstacles, {
         maxRails: 3, sidespin,
@@ -264,7 +269,8 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
         if (v > best) best = v;
         if (best >= spinCap - 1e-9) break; // this exit is saturated
       }
-      if (tr.rails === 0) break;
+      // Screening estimates onward control from the natural exit alone.
+      if (tr.rails === 0 || z.mode !== 'full') break;
     }
   }
   return best;
@@ -272,7 +278,7 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
 
 /**
  * onwardControl depends on the cue position only through the cut angle, its
- * side of the aim line, and (for draw reliability) the cue-to-ghost distance:
+ * side of the aim line, and (for draw and sidespin reliability) the cue-to-ghost distance:
  * every exit line is traced from the fixed ghost ball. Quantizing those
  * (0.25° cuts, 4″ distances) and memoizing per context makes onward-gated
  * zoneValue cheap enough for the route search to use the same gated zones
@@ -280,8 +286,10 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
  */
 function cachedOnwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): number {
   const side = cross(g.aim, g.cueDir) >= 0 ? 1 : 0;
-  const cutB = Math.round(g.cut * (720 / Math.PI));
-  const distB = Math.min(63, Math.round(g.dCueGhost / 4));
+  // Both screening passes use coarser bins.
+  const screen = z.mode !== 'full';
+  const cutB = Math.round(g.cut * ((screen ? 90 : 720) / Math.PI));
+  const distB = Math.min(63, Math.round(g.dCueGhost / (screen ? 12 : 4)));
   const key = (isStraight(g) ? 131072 : 0) + side * 65536 + cutB * 64 + distB;
   const memo = (z.controlMemo ??= new Map());
   const hit = memo.get(key);

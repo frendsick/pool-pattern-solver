@@ -126,10 +126,13 @@ reliability, landing spread, and zone feasibility:
 - `speedSigmaFloor`: minimum landing-distance uncertainty by shot type.
 - `dirSigma`: shot-type departure-direction uncertainty.
 - `railDirSigma`: added direction uncertainty per rail.
-- `sidespinReliability`: clean execution reliability for half-maximum
-  sidespin.
+- `sidespinReliability`: clean execution reliability for moderate sidespin at
+  the reference distance. The cost scales with tip offset.
+- `sidespinReferenceDistance`: cue-to-contact distance at which the full
+  execution cost applies. Shorter approaches reduce the cost in both Route
+  search and onward control. The distance after contact has no effect on it.
 - `sidespinRailDirSigma`: added rebound-direction uncertainty per rail for
-  half-maximum sidespin, scaled by the chosen sidespin amount.
+  moderate sidespin, scaled by the chosen amount independently of approach distance.
 - `drawDistFactor`: long-shot draw difficulty multiplier.
 - `drawShortEase`: short-shot draw reliability easing.
 - `stopDrift`: distance-dependent drift for stop shots.
@@ -166,7 +169,9 @@ inline separately:
   zero below the energy required to pot. Used by the route search (route.ts)
   and the gate (zone.ts onwardControl).
 - `walkExit`: walks a traced exit path off the ghost as a generator, yielding
-  one routeEase-priced step per `step` inches. The route search collects all
+  one priced step per `step` inches. It shares `exitEase` with `routeEase`.
+  Each exit reuses its aim distribution, pocket geometry, stroke reliability,
+  and power conversion across travel samples. The route search collects all
   steps, while the gate reduces to a running max with early stop. Both share the
   locus walk. The exact-curve walk (route.ts exactCurveSamples) still retraces per
   travel but prices via `routeEase`.
@@ -209,10 +214,13 @@ These parameters define the idealized cue-ball physics used by both route
 search and zone onward-control checks:
 
 - `ShotType`: the set of available vertical cue-ball actions.
-- `SIDESPINS`, `Sidespin`, and `MAX_MODELED_SIDESPIN`: the left/right spin
+- `SIDESPINS`, `Sidespin`, and `MODERATE_SIDESPIN`: the left/right spin
   control axis composed with ShotType. Values are normalized by maximum
-  practical side offset. V1 enumerates no spin plus half-maximum left/right
-  spin.
+  practical side offset. Search starts with no spin, then tries light,
+  moderate, and firm spin in both directions. The moderate offset anchors
+  reliability and rebound uncertainty independently of the strongest option.
+  `spinName` in [src/instruction.ts](../src/instruction.ts) supplies the
+  same amount and direction to the shot picker, instructions, and explanations.
 - `LOW_TOUCH`: how far the touch-of-low action sits between stun and draw.
 - `POCKET_PACE`: object-ball roll-out margin as a multiplier of the
   ball-to-pocket distance, shared by minimum travel and playback.
@@ -220,7 +228,7 @@ search and zone onward-control checks:
 - `CURVE_SEGS`: polyline resolution for the slide-phase curve.
 - `signedRollShare`: the calibrated ratio of aim and tangent coefficients
   that determines the final carom direction.
-- `SLIDING_DISTANCE_SHARE`, `minCueTravel`, `hitDistance`, and `objectTravel`:
+- `SLIDING_DISTANCE_SHARE`, `shotPower`, `minCueTravel`, `hitDistance`, and `objectTravel`:
   one slide-to-roll energy calculation for cue motion, the pot-pace minimum,
   required impact energy, and object-ball roll-out.
 - `isStraight`: shared eligibility for a stationary stop in routes and zones.
@@ -285,6 +293,8 @@ shot and what window is drawn:
   drawn, so a ball cutting clean across shows just the played side, and stray
   islands fall away.
 - `cachedOnwardControl`: memoization quantization for onward-control values.
+  Screening uses coarser angle and distance bins and estimates onward control
+  from natural exits. Full search compares every modeled spin amount.
   Exact straight shots have a separate key so nearby cuts cannot inherit stop
   eligibility.
 
@@ -343,10 +353,14 @@ and position expectation:
 
 - `MAX_ROUTE`: maximum cue-ball travel explored for a route.
 - `WALK_STEP`: sampling interval along route paths.
-- `SearchMode` and `SCREEN_WALK_STEP`: screening uses a coarse locus walk
-  to propose landings. Full search keeps the exact curved-route samples.
-  Selected landings and uncertainty samples still use `traceShot` in either
-  mode. Screening scores are ordering hints, never accepted puzzle scores.
+- `SearchMode` in [src/zone.ts](../src/zone.ts) selects the search pass.
+  The first screening pass uses natural Routes. The optional second pass
+  also checks moderate spin in both directions for the current Route.
+  Both use `SCREEN_WALK_STEP` for coarse landing proposals and skip the
+  window peak scan. Full search keeps the exact curved-route samples.
+  The exact walk ends when even a rail-free path requires the maximum hit.
+  Selected landings and uncertainty samples still use `traceShot` in every
+  pass. Screening scores are ordering hints, never accepted puzzle scores.
 - `ZONE_VMIN`: minimum effective value while identifying usable path runs.
 - `SIMPLE_ROUTE_MAX_TRAVEL`: maximum no-rail stop/stun/low/draw travel that
   can count as the simple baseline when pricing redundant long rail-follow.
@@ -413,7 +427,11 @@ Authoritative source: [src/solver.ts](../src/solver.ts).
 
 These parameters affect global pattern selection:
 
-- `BEAM`: number of nodes retained per layer.
+- `BEAM` limits the number of nodes kept per layer. When full search has
+  more candidates than places, it first keeps distinct leaves. For the same
+  next pocket, a landing within one ball radius of a higher-ranked leave
+  can fill a spare place. This keeps similar spin choices from crowding
+  out other angles. Screening keeps its original score order.
 - `EVAL_CAP`: number of route candidates fully evaluated per expansion pass.
 - `SCREEN_BEAM`, `SCREEN_EVAL_CAP`, and `SCREEN_GRID_STEP`: search width,
   candidate evaluation limit, and backward-grid pitch used by `screenLayout`.
@@ -459,12 +477,17 @@ These parameters control what problems the solver is asked to solve:
 - Per-ball placement attempt limit inside `randomPositions`.
 - `MIN_SCORE_PER_SHOT`: generated-layout acceptance bar, scaled by ball count.
 - `MAX_TRIES`: rejection-sampling budget.
-- `SCREEN_MIN_BALLS` and `SCREEN_BATCH_SIZE`: the ball-count threshold for
-  screening and the number of feasible layouts ranked together. Screening
-  changes candidate order only. Even a zero estimate remains eligible for
-  full solving, and exhausting the sample budget still returns the best
-  full-search pattern found. Candidate ordering can change the layout selected
-  for an existing seed, but repeated generation remains deterministic.
+- `SCREEN_MIN_BALLS` sets the ball count at which screening starts.
+  `SCREEN_BATCH_SIZE` and `SCREEN_MAX_BATCH` bound each group of feasible
+  layouts, subject to the remaining sample budget.
+- `SCREEN_PROMISE` and `SCREEN_RECHECK` are fractions of the acceptance
+  threshold. If the best natural estimate falls below the first, the
+  generator samples more layouts. Below the second, it ranks the group
+  again with moderate spin available. After a failed full solve, weak
+  candidates compete with the next group. Even a zero estimate remains
+  eligible. Once sampling ends, full solves continue until a layout meets
+  the threshold or the best fallback is known. A seed can select a different
+  layout after a ranking change. Repeated generation remains deterministic.
 - `quickFeasible`: cheap per-turn pocket-line precheck.
 - `mulberry32`: deterministic PRNG used for seed reproducibility.
 - Remaining-ball numbering derived from `ballCount`.
