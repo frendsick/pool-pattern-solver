@@ -91,7 +91,7 @@ const BEAM = 40;
 const EVAL_CAP = 130;
 const SCREEN_BEAM = 8;
 const SCREEN_EVAL_CAP = 32;
-const SCREEN_GRID_STEP = 3;
+const SCREEN_GRID_STEP = 5;
 // Rounded quadrature weights sum to slightly more than one.
 const POSITION_WEIGHT_SUM = perturbSamples(0, 0).reduce((sum, sample) => sum + sample.weight, 0);
 
@@ -178,7 +178,7 @@ export function expandNodes(
   skill: SkillProfile,
   mode: SearchMode = 'full',
 ): Node[] {
-  const targets = zoneTargets(balls, m, surfaces, skill);
+  const targets = zoneTargets(balls, m, surfaces, skill, mode);
   const { obstacles: laterPos } = zoneInputsForBall(balls, m, surfaces);
   return expandToTargets(nodes, balls[m], laterPos, targets, skill, mode);
 }
@@ -202,7 +202,7 @@ function expandPass(
   candidates.sort((a, b) => b.proxy - a.proxy);
 
   const children: Node[] = [];
-  for (const c of candidates.slice(0, mode === 'screen' ? SCREEN_EVAL_CAP : EVAL_CAP)) {
+  for (const c of candidates.slice(0, mode !== 'full' ? SCREEN_EVAL_CAP : EVAL_CAP)) {
     // P(reach the zone) compounds the landing spread (carom-direction
     // sensitivity included: a natural-angle follow's carom is easy to
     // direct, a long stun's or draw's is not) with the route's ease — type
@@ -268,7 +268,7 @@ function expandPass(
     });
   }
   sortChildren(children);
-  if (mode === 'screen') return children.slice(0, SCREEN_BEAM);
+  if (mode !== 'full') return children.slice(0, SCREEN_BEAM);
   if (children.length <= BEAM) return children;
 
   // Several spin amounts can reach almost the same leave. Give distinct
@@ -384,7 +384,7 @@ function finalize(
     const score = node.score * safe.noScratch *
       potPaceFactor(safe.g, safe.type, safe.powerTravel, skill);
     const shots = [...node.done, last];
-    if (mode === 'screen') return { shots, score };
+    if (mode !== 'full') return { shots, score };
     resolveShotZones(shots, balls, firstBallIndex, skill, surfaces);
     for (let i = 0; i < shots.length; i++) {
       shots[i].explanation = explainShot(
@@ -494,9 +494,11 @@ export function solve(layout: Layout, skill: SkillProfile, minimumScore = 0): Pa
 }
 
 /** Cheap ordering hint. Coarse grids stay outside the full-solve surface cache. */
-export function screenLayout(layout: Layout, skill: SkillProfile): number {
-  const surfaces = buildSurfaces(layout.balls, skill, SCREEN_GRID_STEP);
-  return searchLayout(layout, skill, surfaces, 'screen', 0)?.score ?? 0;
+export function screenLayout(
+  layout: Layout, skill: SkillProfile, mode: 'screen' | 'screenSpin' = 'screen',
+): number {
+  const surfaces = buildSurfaces(layout.balls, skill, SCREEN_GRID_STEP, mode);
+  return searchLayout(layout, skill, surfaces, mode, 0)?.score ?? 0;
 }
 
 function searchLayout(
@@ -509,8 +511,8 @@ function searchLayout(
   // Ball-in-hand placement may be engineered against the SECOND ball's shot
   // lines (shotline-aligned seeds): hand the next zone targets to the seeder.
   const nextTargets =
-    layout.balls.length > 1 ? zoneTargets(layout.balls, 1, surfaces, skill) : [];
-  let nodes = initialNodes(layout, skill, surfaces, nextTargets);
+    layout.balls.length > 1 ? zoneTargets(layout.balls, 1, surfaces, skill, mode) : [];
+  let nodes = initialNodes(layout, skill, surfaces, nextTargets, mode);
   if (nodes.length === 0) return null;
   for (let k = 1; k < layout.balls.length; k++) {
     nodes = expandNodes(nodes, layout.balls, k, surfaces, skill, mode);

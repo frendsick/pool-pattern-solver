@@ -20,6 +20,7 @@ import {
   ShotType,
   Sidespin,
   SIDESPINS,
+  MODERATE_SIDESPIN,
   departureDir,
   minCueTravel,
   shotPower,
@@ -44,6 +45,7 @@ import {
 } from './skill';
 import {
   ZoneContext,
+  type SearchMode,
   ZONE_FLOOR,
   ZONE_RELATIVE,
   RAIL_MARGIN,
@@ -58,7 +60,7 @@ import { ValueSurface, zoneInputsForBall } from './value';
 export const MAX_ROUTE = 220;
 export const WALK_STEP = 2.0;
 /** Screening ranks layouts. Returned puzzles always use the full search. */
-export type SearchMode = 'full' | 'screen';
+export type { SearchMode } from './zone';
 const SCREEN_WALK_STEP = 6;
 const ZONE_VMIN = 0.15;
 const SIMPLE_ROUTE_MAX_TRAVEL = 30;
@@ -107,14 +109,16 @@ export function zoneTargets(
   m: number,
   surfaces: (ValueSurface | null)[],
   skill: SkillProfile,
+  mode: SearchMode = 'full',
 ): ZoneTarget[] {
   const nextBall = balls[m];
   const { obstacles, gate } = zoneInputsForBall(balls, m, surfaces);
   const found: ZoneTarget[] = [];
   for (const pocket of POCKETS) {
-    const zc = zoneContext(nextBall.pos, pocket, obstacles, [], gate);
+    const zc = zoneContext(nextBall.pos, pocket, obstacles, [], gate, mode);
     if (!zc.ballPathClear) continue;
-    if (zonePeak(zc, skill) <= 0) continue;
+    // Full search keeps its calibrated memo warm-up. Screening only needs proposals.
+    if (mode === 'full' && zonePeak(zc, skill) <= 0) continue;
     found.push({ pocket, zc, zcPot: zoneContext(nextBall.pos, pocket, obstacles) });
   }
   return found;
@@ -281,7 +285,7 @@ function samplePath(
     tr.points.length > 2 ? dist(tr.points[0], tr.points[1]) : null;
   return Array.from(walkExit(
     tr.points, locus.eta, firstSeg, g, type, sidespin, skill,
-    mode === 'screen' ? SCREEN_WALK_STEP : WALK_STEP, true,
+    mode !== 'full' ? SCREEN_WALK_STEP : WALK_STEP, true,
   ));
 }
 
@@ -743,6 +747,8 @@ export function routeCandidates(
       const dir = departureDir(g, type);
       if (!dir) continue;
       for (const sidespin of SIDESPINS) {
+        if (mode === 'screen' && sidespin !== 0) continue;
+        if (mode === 'screenSpin' && sidespin !== 0 && Math.abs(sidespin) !== MODERATE_SIDESPIN) continue;
         const samples = samplesForTarget(type, sidespin, t.zc);
         if (!samples) continue;
         for (const q of samples) {

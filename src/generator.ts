@@ -23,6 +23,9 @@ const MIN_SCORE_PER_SHOT = 0.7;
 const MAX_TRIES = 300;
 const SCREEN_MIN_BALLS = 6;
 const SCREEN_BATCH_SIZE = 8;
+const SCREEN_MAX_BATCH = 2 * SCREEN_BATCH_SIZE;
+const SCREEN_PROMISE = 0.5;
+const SCREEN_RECHECK = 0.75;
 
 /** Deterministic PRNG so layouts are reproducible from their seed. */
 export function mulberry32(seed: number): () => number {
@@ -98,24 +101,43 @@ export function generatePuzzle(
 
   let best: GeneratedPuzzle | null = null;
   const batchSize = ballCount >= SCREEN_MIN_BALLS ? SCREEN_BATCH_SIZE : 1;
+  const pending: { layout: Layout; estimate: number }[] = [];
   for (let tries = 0; tries < MAX_TRIES;) {
-    const batch: { layout: Layout; estimate: number }[] = [];
-    while (batch.length < batchSize && tries < MAX_TRIES) {
+    const batch: typeof pending = [];
+    let peak = 0;
+    while (tries < MAX_TRIES) {
       tries++;
       const positions = randomPositions(rng, ballCount, nineIndex);
       if (!positions) continue;
       const balls: Ball[] = numbers.map((num, i) => ({ num, pos: positions[i] }));
       if (!quickFeasible(balls)) continue;
       const layout: Layout = { balls, seed };
-      batch.push({ layout, estimate: batchSize > 1 ? screenLayout(layout, skill) : 0 });
+      const estimate = batchSize > 1 ? screenLayout(layout, skill) : 0;
+      batch.push({ layout, estimate });
+      peak = Math.max(peak, estimate);
+      // A weak group is cheaper to extend than to solve one layout at a time.
+      if (batchSize === 1 || batch.length >= SCREEN_MAX_BATCH) break;
+      if (batch.length >= batchSize && peak >= minScore * SCREEN_PROMISE) break;
     }
-    // Screening changes order only. A weak estimate cannot discard a layout.
-    batch.sort((a, b) => b.estimate - a.estimate);
-    for (const { layout } of batch) {
+    // Check whether a one-tip rebound opens up a better layout before
+    // spending a full solve on a marginal natural route.
+    if (batchSize > 1 && peak < minScore * SCREEN_RECHECK) {
+      for (const candidate of batch) {
+        candidate.estimate = screenLayout(candidate.layout, skill, 'screenSpin');
+      }
+    }
+    // After a miss, rank new layouts against the remaining candidates.
+    // Once sampling ends, try every remaining layout for the fallback.
+    pending.push(...batch);
+    pending.sort((a, b) => b.estimate - a.estimate);
+    while (pending.length) {
+      const { layout } = pending.shift()!;
       const pattern = solve(layout, skill, best?.pattern.score ?? 0);
-      if (!pattern) continue;
-      if (pattern.score >= minScore) return { layout, pattern };
-      if (!best || pattern.score > best.pattern.score) best = { layout, pattern };
+      if (pattern) {
+        if (pattern.score >= minScore) return { layout, pattern };
+        if (!best || pattern.score > best.pattern.score) best = { layout, pattern };
+      }
+      if (tries < MAX_TRIES && pending[0]?.estimate < minScore * SCREEN_PROMISE) break;
     }
   }
   return best; // fall back to the best sub-threshold layout rather than fail
