@@ -6,11 +6,15 @@ the repository root. Compare revisions with the same
 the bottom left. The solver uses the intermediate profile. No Layout
 generation or network access is involved.
 
-A match requires both pockets, the ordered cue-ball cushions after the 8,
-and a leave within the specified radius. Any one complete listed Route
-qualifies. A missing Pattern counts as a miss. The last shot ends the rack,
-so only its pocket matters. L, R, B and T mean left, right, bottom and top.
-For pockets the first letter is top or bottom and S means side.
+Read the three sections separately. Only the controlled exercises have an
+acceptance count. A single professional runout establishes which Route the
+player took, without telling us what else would have worked. Player examples
+show how a preference affects a recommendation.
+
+For each match, compare both pockets, the ordered cue-ball cushions on the
+8, and the distance between the planned and recorded leaves. L, R, B and T
+mean left, right, bottom and top. In pocket names the first letter is top
+or bottom and S means side.
 
 ## Professional matches
 
@@ -44,36 +48,44 @@ strikes differ by more than one ball diameter (2.25 inches). Omit unclear
 rebounds such as Gomez 9. Tracking and camera errors remain. The decimals
 preserve the input for repeat runs.
 
-The observed leave stands in for intent. We allow one diamond (12.5 inches)
-around it and score only the observed cushion sequence and pockets. This
-tolerance is a benchmark choice. The tracks establish neither the intended
-spin nor which alternatives the player would accept.
+The tracks establish neither the intended spin nor which alternatives the
+player would accept. Keep all seven as observations. For example, on
+`7b9ee3c` the solver took one cushion in Shaw 19 and finished 4.3 inches
+from the recorded two-cushion leave. Filler 5 differed by 14 inches despite
+a shorter, straighter pot on the 9. Neither distance settles which Route is
+better. Gomez 10 also raises a [cue clearance question](https://github.com/frendsick/pool-pattern-solver/issues/62).
 
-## Instruction and player feedback
+## Controlled exercises
 
-The two Ball in Hand exercises apply [Dr. Dave's stop shot lesson](https://drdavepoolinfo.com/faq/stun/stop/)
-to constructed Layouts. Stop within one ball diameter of contact without a
-cushion. In *Either corner*, either bottom corner on the 8 leaves the 9
-for the top side. In *Stop for 9*, play BR then TR.
+Apply [Dr. Dave's stop shot lesson](https://drdavepoolinfo.com/faq/stun/stop/)
+when the cue ball at contact already gives a straight or nearly straight 9.
+Taking a cushion or moving well away from contact introduces extra speed
+control for little gain. Accept any stroke that stays within one ball
+diameter of contact without a cushion and leaves at most a 10° cut.
+These bounds describe these two drills only.
+
+- **Straightened Lechner 8** keeps the two object balls and the initial
+  cue-to-8 distance. Move the cue onto the exact line to BR. The original
+  roughly 0.1° cut stays in the match table. On the adjusted Layout the cue
+  can stop for a 2.4° cut to TL. This separates position choice from how
+  the model handles small cuts.
+- **Ball in Hand** puts the 8 at (70, 15) and the 9 at (84, 33). A straight
+  shot to BR leaves the 9 almost straight to TR. The solver chooses the
+  opening placement.
+
+Both drills passed on the baseline. Add a golden check only when there
+is a clear disadvantage to the alternative. Allow different strokes that
+achieve the same positional goal. The symmetric *Either corner* exercise
+had several reasonable continuations, including the side pocket, so it
+does not qualify.
+
+## Player preferences
 
 The [one-rail preference](https://github.com/frendsick/pool-pattern-solver/issues/46)
 and [distance comparison](https://github.com/frendsick/pool-pattern-solver/issues/47)
-use constructed positions. On the first, play BR with right spin off the
-right cushion to within 10 inches of (33, 36) for BS. On the other two,
-play BR off the same cushion to within 8 inches of (50, 38) for TR. Allow
-moderate or firm right spin on the first two and light right spin from
-40 inches. These targets translate feedback into examples. They do not
-measure how often professionals use english.
-
-## Baseline at `626f354`
-
-The solver matched **3 of 7** professional Patterns, **1 of 2** exercises
-and **3 of 3** player examples. A disagreement can be a playable alternative.
-
-- In Shaw 19 both pockets agreed. One cushion instead of two put the cue
-  4.3 inches from the recorded leave.
-- In Gomez 10 the solver went off the left cushion for BL on the 9.
-  Gomez left BS without a cushion. The leaves differ by 23.8 inches.
-- In Filler 5 and Lechner 8 the solver agreed on the pockets and cushions.
-  The leaves differed by 14.0 and 13.6 inches, just outside the tolerance.
-- In *Either corner* the solver preferred follow into position from BS.
+use constructed positions. Compare a right-spin rebound for the bottom
+side with the natural two-cushion option. On the second Layout, compare
+10 and 40 inches to contact on the same line. Read the amount of spin
+alongside the cut on the 9. The preferred tradeoff is easier use of right
+spin up close and less spin farther away. The exact amounts can change
+with the physics model.
