@@ -224,8 +224,11 @@ function exactCurveSamples(
   const out: RouteSample[] = [];
   for (let travel = WALK_STEP; travel <= MAX_ROUTE; travel += WALK_STEP) {
     const tr = traceShot(g, type, travel, obstacles, { maxRails: 4, sidespin });
+    const noRebound = sidespin !== 0 && tr.rails === 0;
+    // Skip the shared approach, but retain gaps between usable rail samples.
+    if (noRebound && out.length === 0) continue;
     const dirAt = pathEndDir(tr.points, dir);
-    if (tr.outcome !== 'ok') {
+    if (tr.outcome !== 'ok' || noRebound) {
       out.push({
         travel,
         point: tr.end,
@@ -279,7 +282,6 @@ function samplePath(
 
 function scoreSamples(
   samples: RouteSample[],
-  sidespin: Sidespin,
   zc: ZoneContext,
   skill: SkillProfile,
 ): PathSample[] {
@@ -289,7 +291,7 @@ function scoreSamples(
     return {
       s: st.travel, p: st.point, rails: st.rails, dirAt: st.dirAt,
       v,
-      eff: sidespin !== 0 && st.rails === 0 ? 0 : v * st.ease,
+      eff: v * st.ease,
       inBand: !st.blocked && railExcluded(st.point, norm(sub(ghost, st.point)), LANDING_RAIL_INSET),
     };
   });
@@ -708,7 +710,7 @@ export function routeCandidates(
       paths.set(key, samplePath(g, type, sidespin, obstacles, skill, lenient, mode));
     }
     const path = paths.get(key);
-    return path ? scoreSamples(path, sidespin, zc, skill) : null;
+    return path ? scoreSamples(path, zc, skill) : null;
   };
 
   interface Sampled {
@@ -721,40 +723,34 @@ export function routeCandidates(
   const sampled: Sampled[] = [];
   const stopEase = routeEase(g, 'stop', 0, 0, 0, null, skill);
   const stopEff = (t: ZoneTarget): number => zoneValue(g.ghost, t.zc, skill) * stopEase;
-  let nodeMax = 0;
+  // Spin can improve the peak without improving the landing spread.
+  // Keep the natural candidates eligible for full evaluation in that case.
+  let naturalMax = 0;
+  let spinMax = 0;
   for (const t of targets) {
     if (stoppable) {
       const landingDir = norm(sub(zoneGhost(t.zc), g.ghost));
       if (lenient || !railExcluded(g.ghost, landingDir, LANDING_RAIL_INSET)) {
-        nodeMax = Math.max(nodeMax, stopEff(t));
+        naturalMax = Math.max(naturalMax, stopEff(t));
       }
     }
     for (const type of ['follow', 'stun', 'lowTouch', 'draw'] as ShotType[]) {
       const dir = departureDir(g, type);
       if (!dir) continue;
-      const neutral = samplesForTarget(type, 0, t.zc);
-      if (!neutral) continue;
-      for (const q of neutral) {
-        if (!lenient && q.inBand) continue;
-        if (q.eff > nodeMax) nodeMax = q.eff;
-      }
-      sampled.push({ t, type, sidespin: 0, dir, samples: neutral });
-
-      const neutralUsable = neutral.some((q) => q.eff >= ZONE_VMIN && (lenient || !q.inBand));
-      if (neutralUsable) continue;
       for (const sidespin of SIDESPINS) {
-        if (sidespin === 0) continue;
         const samples = samplesForTarget(type, sidespin, t.zc);
         if (!samples) continue;
         for (const q of samples) {
           if (!lenient && q.inBand) continue;
-          if (q.eff > nodeMax) nodeMax = q.eff;
+          if (sidespin === 0) naturalMax = Math.max(naturalMax, q.eff);
+          else spinMax = Math.max(spinMax, q.eff);
         }
         sampled.push({ t, type, sidespin, dir, samples });
       }
     }
   }
-  const nodeBar = Math.max(ZONE_FLOOR, ZONE_RELATIVE * nodeMax);
+  const naturalBar = Math.max(ZONE_FLOOR, ZONE_RELATIVE * naturalMax);
+  const spinBar = Math.max(naturalBar, ZONE_RELATIVE * spinMax);
   const simpleEffByTarget = new Map<ZoneTarget, number>();
   const rememberSimple = (t: ZoneTarget, eff: number) => {
     if (eff > (simpleEffByTarget.get(t) ?? 0)) simpleEffByTarget.set(t, eff);
@@ -763,8 +759,8 @@ export function routeCandidates(
   for (const t of targets) {
     if (stoppable) rememberSimple(t, stopEff(t));
   }
-  for (const { t, type, samples } of sampled) {
-    if (type === 'follow') continue;
+  for (const { t, type, sidespin, samples } of sampled) {
+    if (type === 'follow' || sidespin !== 0) continue;
     const simple = bestShortSimpleMerit(samples, type, lenient, skill, g.dCueGhost);
     rememberSimple(t, simple);
   }
@@ -776,7 +772,7 @@ export function routeCandidates(
       const v = zoneValue(landing, zc, skill);
       const landingDir = norm(sub(zoneGhost(zc), landing));
       const eff = v * stopEase;
-      const bar = lenient ? Math.max(ZONE_FLOOR, ZONE_RELATIVE * eff) : nodeBar;
+      const bar = lenient ? Math.max(ZONE_FLOOR, ZONE_RELATIVE * eff) : naturalBar;
       if (eff >= bar && (lenient || !railExcluded(landing, landingDir, LANDING_RAIL_INSET))) {
         out.push({
           zc, zcPot, nextPocket: pocket,
@@ -793,13 +789,13 @@ export function routeCandidates(
   for (const { t, type, sidespin, dir, samples } of sampled) {
     const { pocket, zc, zcPot } = t;
     const simpleHere = simpleEffByTarget.get(t) ?? 0;
-    const bar = lenient ? ownBar(samples) : nodeBar;
+    const bar = lenient ? ownBar(samples) : sidespin === 0 ? naturalBar : spinBar;
     const intervals = findIntervals(samples, bar, !lenient);
     for (const iv of intervals) {
       const ivLen = iv.s1 - iv.s0;
       for (const sTarget of intervalTargets(iv, samples, type, skill, g.dCueGhost)) {
         const tr = traceShot(g, type, sTarget, obstacles, { maxRails: 4, sidespin });
-        if (tr.outcome !== 'ok') continue;
+        if (tr.outcome !== 'ok' || (sidespin !== 0 && tr.rails === 0)) continue;
         const rails = tr.rails;
         const baseEase = routeEase(g, type, sidespin, sTarget, rails,
           firstRailDist(tr.points, rails), skill, tr.powerTravel);
