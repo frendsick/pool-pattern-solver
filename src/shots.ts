@@ -20,7 +20,7 @@ import { BALL_R, TABLE_W, TABLE_H, MIN_X, MAX_X, MIN_Y, MAX_Y, POCKETS, Pocket, 
 
 export type ShotType = 'stop' | 'follow' | 'stun' | 'lowTouch' | 'draw';
 
-export const SIDESPINS = [-0.5, 0, 0.5] as const;
+export const SIDESPINS = [0, -0.5, 0.5] as const;
 export type Sidespin = (typeof SIDESPINS)[number];
 export const MAX_MODELED_SIDESPIN = Math.max(...SIDESPINS.map((s) => Math.abs(s)));
 

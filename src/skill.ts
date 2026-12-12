@@ -440,6 +440,11 @@ export function* walkExit(
         ? caromLocus(g, type)?.dir ?? g.aim : norm(sub(a, points[i - 1]));
       retention *= cushionRetention(incoming, a);
     }
+    // With rebound-only sidespin the natural walk already covers the first leg.
+    if (i === 0 && sidespin !== 0) {
+      s = power = segLen;
+      continue;
+    }
     for (let t = i === 0 || !includeSegStart ? step : 0; t <= segLen; t += step) {
       const travel = (s + t) / eta;
       yield {

@@ -9,11 +9,38 @@ import {
   sidespinReliability,
 } from '../src/skill';
 import { finalSafetyRoute } from '../src/route';
-import { solve } from '../src/solver';
+import { zoneContext, zoneValue } from '../src/zone';
+import { solve, solveFromCue } from '../src/solver';
 import { explainShot } from '../src/explain';
 import type { PlannedShot } from '../src/solver';
 
 describe('sidespin cue-ball model', () => {
+  it('compares a one-rail follow with right spin to a playable natural two-rail follow', () => {
+    const cue = vec(53, 20);
+    const layout = { seed: 0, balls: [
+      { num: 8, pos: vec(74, 15) },
+      { num: 9, pos: vec(42, 17) },
+    ] };
+    const natural = solveFromCue(layout, { ...INTERMEDIATE, sidespinReliability: 0 }, 0, cue)!;
+    const pattern = solveFromCue(layout, INTERMEDIATE, 0, cue)!;
+    expect(natural.shots[0]).toMatchObject({ type: 'follow', rails: 2, sidespin: 0 });
+    expect(pattern.shots[0]).toMatchObject({ type: 'follow', rails: 1 });
+    expect(pattern.shots[0].sidespin).toBeGreaterThan(0);
+    expect(pattern.shots[1].pocket).toBe(natural.shots[1].pocket);
+    expect(pattern.shots[1].cutDeg).toBeLessThan(10);
+    expect(pattern.score).toBeGreaterThan(natural.score);
+  });
+
+  it('values onward position that only a spin-assisted rebound reaches', () => {
+    const value = (reliability: number) => {
+      const zone = zoneContext(vec(74, 15), pocketById('BR'), [vec(42, 17)], [],
+        p => dist(p, vec(33, 41)) < 3 ? 1 : 0);
+      return zoneValue(vec(53, 20), zone, { ...INTERMEDIATE, sidespinReliability: reliability });
+    };
+    expect(value(0)).toBe(0);
+    expect(value(INTERMEDIATE.sidespinReliability)).toBeGreaterThan(0);
+  });
+
   it('keeps mirror rebound without spin and bends left/right spin in opposite directions', () => {
     const start = vec(90, 25);
     const dir = norm(vec(1, 1));

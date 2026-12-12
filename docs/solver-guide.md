@@ -262,7 +262,9 @@ shot and what window is drawn:
   onward route stays full-table from the next ball.
 - `CONTROL_SAT`: value threshold where onward control saturates.
 - `CONTROL_STEP` and `CONTROL_RANGE`: scan resolution and reach for onward
-  control exits. Once minimum pace is met, the scan stops when its decreasing
+  control exits. Onward control tries the natural exit first and considers
+  sidespin after a cushion when its reliability ceiling can improve control.
+  Once minimum pace is met, the scan stops when its decreasing
   route ease cannot improve the best control value already found.
 - `ZONE_RELATIVE` and `ZONE_FLOOR`: quality bar (the in-bar "core") for a point
   to count inside a zone.
@@ -364,12 +366,13 @@ and position expectation:
 - `LANDING_RAIL_INSET`: strict-pass clearance from awkward rail-band landings.
 - `SCRATCH_MARGIN`: near-pocket scratch-risk margin.
 - `zoneTargets`: which pockets are eligible for the next ball.
-- `routeCandidates`: stop/follow/stun/low/draw candidate enumeration. Nonzero
-  sidespin is a fallback axis for a type/target when the no-spin route has no
-  usable sample. It carries no modeled benefit before a cushion, and final-ball
-  safety routes stay no-spin. Also owns
+- `routeCandidates`: stop/follow/stun/low/draw candidate enumeration. Rail Routes
+  compete with and without sidespin even when the natural rebound is usable.
+  Direct and final-ball Routes use no sidespin. Also owns
   effective-value bars, interval selection, deep-end landing candidates,
   simple-route comparison for redundant rail-follow, and route ease.
+  A higher peak with spin can raise the strict bar for spin Routes only.
+  Natural Routes keep their original bar until landing uncertainty is priced.
 - `expectedNextPot`: landing-spread quadrature used for final position value.
   Each distance sample resolves its own curve and cushion power. Truncated and
   invalid traces contribute zero.

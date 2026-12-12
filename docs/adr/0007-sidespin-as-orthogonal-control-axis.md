@@ -46,17 +46,14 @@ changed before the cushion by cloth drag, draw/drag action, object-ball
 collision speed loss, shot speed, cue elevation, and table conditions. The
 implementation does not maintain that physical spin state.
 
-The implementation also does not model spin transfer or decay across rails. A
-second-rail path reuses the same chosen sidespin amount with the same
-angle-dropoff rule, instead of deriving the remaining or cushion-induced spin
-from the previous cushion impact.
+Each cushion retains a fraction of the incoming sidespin. The model still
+omits spin induced by cushion contact.
 
-Nonzero sidespin carries its own execution cost and extra rebound-direction
-uncertainty. This keeps sidespin available as a useful route-control tool
-without making the solver overuse it as the default answer to position.
-Route search treats nonzero sidespin as a fallback axis: if the no-spin route
-for a Shot Type and target already has a usable path sample, the spin variants
-are not enumerated for that type/target.
+Route search and onward control compare left and right spin with the natural
+rebound. A playable natural Route can cross a narrow part of the Position
+Window when spin would allow an easier approach from one rail. The original
+fallback rule excluded that choice. Natural Routes still avoid the execution
+cost and extra rebound uncertainty of sidespin.
 
 Final-ball safety routes do not use sidespin in the first implementation. They
 have no next Position Window to reach, and adding spin there would mostly create
