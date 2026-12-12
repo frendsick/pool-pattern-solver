@@ -1,7 +1,8 @@
 import { dist, norm, sub, vec, type Vec } from '../src/geometry';
 import { INTERMEDIATE } from '../src/skill';
-import { cushionRetention, hitDistance, pathPowerTravel, shotGeometry, signedRollShare, tracePath, traceShot,
+import { cushionRetention, hitDistance, pathPowerTravel, shotGeometry, contactRoll, strokeForRoute, tracePath, traceShot,
   type ShotType, type Sidespin, type TraceResult } from '../src/shots';
+import { launchSpin, rollingSpeed } from '../src/stroke';
 import { solveFromCue, type PlannedShot } from '../src/solver';
 import { MAX_X, MAX_Y, MIN_X, MIN_Y, pocketById, type PocketId } from '../src/table';
 import { zoneBar, zoneValue } from '../src/zone';
@@ -18,15 +19,13 @@ interface Impact {
 }
 
 export interface Reference {
+  contact?: { speed: number; roll: number };
   departure: (Vec & { speed: number }) | null;
   contacts: (Vec & { outgoing: Vec & { speed: number } })[];
   end: Vec;
   pots: { cue?: PocketId; eight?: PocketId };
   disturbed: boolean;
 }
-
-// Invert the solver's equivalent rolling distance using pooltool's cloth.
-const rollingSpeed = (inches: number) => Math.sqrt(2 * 0.01 * 9.81 * inches * 0.0254);
 
 function shot(name: string, cue: Vec, eight: Vec, pocket: PocketId, type: ShotType,
               spin: Sidespin, travel: number, nine?: Vec, plan?: PlannedShot) {
@@ -36,12 +35,15 @@ function shot(name: string, cue: Vec, eight: Vec, pocket: PocketId, type: ShotTy
     throw new Error(`Cannot reproduce ${name} with traceShot`);
   }
   const speed = rollingSpeed(hitDistance(g, type, trace.powerTravel));
-  const share = signedRollShare(type);
+  const stroke = plan?.stroke ?? strokeForRoute(g, type, spin, trace.powerTravel, INTERMEDIATE.hitMax);
+  if (!stroke) throw new Error('No achievable stroke for ' + name);
   const impact: Impact = {
     kind: 'shot', start: g.ghost, direction: g.cueDir, eight, nine, speed, spin,
-    roll: type === 'follow' ? 1 : 5 * share / (2 - 2 * share),
+    roll: contactRoll(type),
   };
-  return { name, impact, trace, pocket, plan, tangent: g.tangent, separation: speed * Math.sin(g.cut) };
+  // Start the reference at the cue position, before the cloth changes spin.
+  const launch = { ...impact, start: cue, speed: stroke.speed, ...launchSpin(stroke.height, spin) };
+  return { name, impact, launch, stroke, trace, pocket, plan, tangent: g.tangent, separation: speed * Math.sin(g.cut) };
 }
 
 export function shots() {
@@ -49,6 +51,8 @@ export function shots() {
   const cue = vec(53, 20);
   const cases = (['draw', 'stun', 'follow'] as const).map(type =>
     shot(type, cue, eight, 'BR', type, 0, 20));
+  cases.push(shot('drag draw', cue, eight, 'BR', 'lowTouch', 0, 20),
+    shot('stun-run-through', cue, eight, 'BR', 'runThrough', 0, 20));
   for (const [name, start, nine] of [
     ['one rail', cue, vec(42, 17)],
     ['short', vec(62.2333134901, 18.099436792), vec(67, 40)],

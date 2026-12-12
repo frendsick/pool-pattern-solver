@@ -15,13 +15,35 @@ npx vite-node scripts/benchmark-physics.ts
 
 The [cases](../scripts/physics-cases.ts) use fixed coordinates in inches
 from the bottom left. The [runner](../scripts/benchmark-physics.ts) sends
-the impact states to [pooltool](../scripts/pooltool_reference.py) once.
+the initial ball states to [pooltool](../scripts/pooltool_reference.py) once.
 Compare the same inputs across revisions. The three recommendations can
 change with the solver. Use the fixed controls to isolate physics changes.
 
+## From the stroke to the object ball
+
+For each shot, start pooltool at the cue position with the solver's
+launch speed and tip offsets. Compare speed and vertical spin just before
+the collision. In the ten shots from [#50](https://github.com/frendsick/pool-pattern-solver/issues/50),
+both differences rounded to zero at five decimal places. Both models
+assume the same cloth friction. Agreement checks the calculation under
+those assumptions. It does not calibrate the cloth or the player's stroke.
+
+These controls use the same 17° cut and 20 inches of travel after contact.
+Height is the signed vertical tip offset divided by ball radius. Roll is
+the signed surface speed from vertical action divided by ball speed at
+contact. Negative values indicate backspin.
+
+| Stroke | Height | Launch (m/s) | Impact (m/s) | Roll | Rest error (in) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Draw | −0.459 | 1.938 | 1.349 | −0.556 | 7.2 |
+| Drag draw | −0.340 | 2.053 | 1.509 | −0.256 | 7.6 |
+| Stun | −0.275 | 2.020 | 1.464 | 0 | 5.4 |
+| Stun-run-through | −0.255 | 1.891 | 1.280 | 0.250 | 4.9 |
+| Follow | 0.400 | 0.825 | 0.764 | 1 | 2.1 |
+
 ## Which differences affect play?
 
-At `626f354` the solver recommended follow with right spin on three Layouts
+The solver recommends follow with right spin on three Layouts
 from [#46](https://github.com/frendsick/pool-pattern-solver/issues/46) and
 [#47](https://github.com/frendsick/pool-pattern-solver/issues/47). All three
 potted the 8 in the bottom-right corner in pooltool and hit the right rail.
@@ -30,18 +52,20 @@ each simulated leave changed the pocket.
 
 | Approach | Planned leave | Pooltool leave | Error (in) | Planned 9 | Recomputed 9 |
 | --- | --- | --- | ---: | --- | --- |
-| One rail | 34.52, 38.71 | 81.31, 27.85 | 48.0 | Bottom side | Bottom left |
-| Short | 50.34, 36.90 | 83.50, 28.49 | 34.2 | Top right | Top left |
-| Long | 47.57, 40.67 | 77.43, 34.05 | 30.6 | Top right | Top left |
+| One rail | 34.52, 38.71 | 83.03, 26.93 | 49.9 | Bottom side | Bottom left |
+| Short | 51.23, 35.28 | 87.10, 26.32 | 37.0 | Top right | Top left |
+| Long | 47.57, 40.67 | 77.05, 34.67 | 30.1 | Top right | Top left |
+
+The previous comparison at `626f354` began at the ghost with a provisional
+sidespin conversion. It gave errors of 48.0, 34.2, and 30.6 inches.
+The new comparison starts at launch, so the change in error includes
+the different sidespin input.
 
 The comparison uses the primary window's quality threshold and the
 intermediate profile. A scratch, a different pot outcome or contact with
 the 9 invalidates this comparison. These results apply to the specified
 stroke. A different speed or contact state might still reach the window.
 
-- The draw, stun and follow controls used the same 17° cut and 20 inches
-  of cue travel. The resting positions differed by 7.2, 5.4 and 2.1 inches.
-  The impact speeds differ because the solver prices the requested travel.
 - Mirrored left and right spin gave equal resting errors and opposite
   angular errors. The rolling two-cushion controls hit right then top in
   both models. Even without sidespin the resting positions differed by
@@ -62,17 +86,19 @@ inches to metres. Set the corner mouth to 4.5 inches. Keep the remaining
 cushion height. The solver uses capture disks at the rail openings.
 
 Balls have radius 28.575 mm and mass 170.097 g. Sliding and rolling friction
-are 0.2 and 0.01. Gravity is 9.81 m/s². Start one micrometre before the
-ghost along the incoming line. Convert the solver's impact energy in
-equivalent rolling metres D to speed with `sqrt(2 × 0.01 × 9.81 × D)`.
-Include the solver's cushion losses. For a path truncated by a scratch,
-use the requested free travel to set the approach speed.
+are 0.2 and 0.01. Gravity is 9.81 m/s². For the object-ball shots, use the
+[impulse of a level cue](https://drdavepoolinfo.com/technical_proofs/new/TP_A-12.pdf).
+Multiply each tip offset in ball radii by 2.5 to get the corresponding
+spin relative to launch speed. The horizontal offset is half the signed
+sidespin setting in radii. Positive means right spin. Pooltool evolves
+both components during the approach. The solver still passes the selected
+sidespin setting directly to its cushion model.
 
-Use natural roll for follow, zero horizontal spin for stun and −5/9 of
-natural roll for draw. Assume vertical angular velocity equals the signed
-solver sidespin times speed divided by radius. Positive means right spin.
-This conversion is uncalibrated. The comparison starts at contact and
-cannot tell us which cue strokes produce those states.
+The isolated rolling controls retain the original input spin and speed
+conversion. Convert equivalent rolling metres D to speed with
+`sqrt(2 × 0.01 × 9.81 × D)`. Include cushion losses. For paths cut short
+by a scratch, use the requested free travel. Start the measured normal
+rebounds one micrometre from the cushion.
 
 The report gives signed solver minus pooltool differences. Angles are
 counterclockwise in degrees, speeds in m/s. Compare the solver's tangent

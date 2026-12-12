@@ -1,4 +1,4 @@
-"""Read impact states on stdin. Return only pooltool observations on stdout."""
+"""Read initial states on stdin. Return only pooltool observations on stdout."""
 import json
 import sys
 from math import hypot
@@ -39,7 +39,7 @@ def simulate(case):
     dx, dy = -direction["y"], direction["x"]
     x, y = xy(case["start"])
     # Avoid the ambiguous initial touching state at impact.
-    gap = 1e-6 if case["kind"] in ("shot", "cushion") else 0
+    gap = 1e-6 if case["kind"] == "cushion" else 0
     cue = pt.Ball.create("cue", xy=(x - gap * dx, y - gap * dy))
     omega = speed / cue.params.R
     roll = case["roll"] * omega
@@ -53,7 +53,7 @@ def simulate(case):
     system = pt.System(cue=pt.Cue(cue_ball_id="cue", V0=0), table=table, balls=balls)
     result = pt.simulate(system, engine=ENGINE)
     contacts, pots = [], {}
-    departure = None
+    contact = departure = None
     disturbed = False
     for event in result.events:
         kind = event.event_type.value
@@ -64,13 +64,18 @@ def simulate(case):
             if "nine" in event.ids:
                 disturbed = True
             elif departure is None:
+                initial = event.get_ball("cue", initial=True).state.rvw
+                vx, vy, _ = initial[1]
+                wx, wy, _ = initial[2]
+                speed = hypot(vx, vy)
+                contact = dict(speed=speed, roll=cue.params.R * (dx * wy - dy * wx) / speed)
                 departure = velocity(event)
         if "cue" in event.ids and kind in ("ball_linear_cushion", "ball_circular_cushion"):
             rvw = event.get_ball("cue", initial=False).state.rvw
             contacts.append(dict(position(rvw), outgoing=velocity(event)))
     if "eight" in case and departure is None:
         raise RuntimeError("No cue to 8 contact")
-    return dict(departure=departure, contacts=contacts, pots=pots, disturbed=disturbed,
+    return dict(contact=contact, departure=departure, contacts=contacts, pots=pots, disturbed=disturbed,
                 end=position(result.balls["cue"].state.rvw))
 
 
