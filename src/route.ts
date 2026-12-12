@@ -22,7 +22,7 @@ import {
   SIDESPINS,
   departureDir,
   minCueTravel,
-  hitDistance,
+  shotPower,
   isStraight,
   shotGeometry,
   tracePath,
@@ -223,10 +223,11 @@ function exactCurveSamples(
   skill: SkillProfile,
 ): RouteSample[] {
   const out: RouteSample[] = [];
+  const power = shotPower(g, type);
   for (let travel = WALK_STEP; travel <= MAX_ROUTE; travel += WALK_STEP) {
     // Cushions only increase the hit required to cover this distance.
     // Once even free cloth exceeds the profile limit, no spin can reach farther.
-    if (hitDistance(g, type, travel) >= skill.hitMax) break;
+    if (power.hitDistance(travel) >= skill.hitMax) break;
     const tr = traceShot(g, type, travel, obstacles, { maxRails: 4, sidespin });
     const noRebound = sidespin !== 0 && tr.rails === 0;
     // Skip the shared approach, but retain gaps between usable rail samples.

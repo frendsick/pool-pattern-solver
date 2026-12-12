@@ -169,7 +169,9 @@ inline separately:
   zero below the energy required to pot. Used by the route search (route.ts)
   and the gate (zone.ts onwardControl).
 - `walkExit`: walks a traced exit path off the ghost as a generator, yielding
-  one routeEase-priced step per `step` inches. The route search collects all
+  one priced step per `step` inches. It shares `exitEase` with `routeEase`.
+  Each exit reuses its aim distribution, pocket geometry, stroke reliability,
+  and power conversion across travel samples. The route search collects all
   steps, while the gate reduces to a running max with early stop. Both share the
   locus walk. The exact-curve walk (route.ts exactCurveSamples) still retraces per
   travel but prices via `routeEase`.
@@ -226,7 +228,7 @@ search and zone onward-control checks:
 - `CURVE_SEGS`: polyline resolution for the slide-phase curve.
 - `signedRollShare`: the calibrated ratio of aim and tangent coefficients
   that determines the final carom direction.
-- `SLIDING_DISTANCE_SHARE`, `minCueTravel`, `hitDistance`, and `objectTravel`:
+- `SLIDING_DISTANCE_SHARE`, `shotPower`, `minCueTravel`, `hitDistance`, and `objectTravel`:
   one slide-to-roll energy calculation for cue motion, the pot-pace minimum,
   required impact energy, and object-ball roll-out.
 - `isStraight`: shared eligibility for a stationary stop in routes and zones.

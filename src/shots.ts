@@ -10,6 +10,7 @@ import {
   dot,
   cross,
   norm,
+  len,
   dist,
   rotate,
   rayCircleHit,
@@ -175,12 +176,12 @@ const caromUnits = new WeakMap<ShotGeometry, Partial<Record<ShotType, CaromUnit>
  */
 function caromUnit(g: ShotGeometry, type: ShotType): CaromUnit | null {
   const r = signedRollShare(type);
-  const s = Math.sin(g.cut);
-  const c = Math.cos(g.cut);
   // Stun slides straight down the tangent.
   if (r === 0) return null;
   const cached = caromUnits.get(g);
   if (cached?.[type]) return cached[type];
+  const s = Math.sin(g.cut);
+  const c = Math.cos(g.cut);
   const k = (5 * r) / (2 - 2 * r);
   const q = Math.hypot((1 - k) * s, k * c);
   const pts: Vec[] = [];
@@ -201,7 +202,8 @@ function caromUnit(g: ShotGeometry, type: ShotType): CaromUnit | null {
   const locus = add(prev, scale(dir, roll));
   const len = Math.hypot(locus.x, locus.y);
   const unit = { pts, arc, roll, locusDir: scale(locus, 1 / len), eta: len / (arc + roll) };
-  caromUnits.set(g, { ...cached, [type]: unit });
+  if (cached) cached[type] = unit;
+  else caromUnits.set(g, { [type]: unit });
   return unit;
 }
 
@@ -251,15 +253,28 @@ function minimumHit(g: ShotGeometry): number {
   return g.dBallPocket * POCKET_PACE / (SLIDING_DISTANCE_SHARE * Math.cos(g.cut) ** 2);
 }
 
+/** Convert cushion-adjusted cue travel to impact energy and object-ball roll-out. */
+export function shotPower(g: ShotGeometry, type: ShotType) {
+  const minimum = minimumHit(g);
+  const share = cueDistanceShare(g, type);
+  const cos2 = Math.cos(g.cut) ** 2;
+  return {
+    minTravel: share * minimum,
+    hitDistance: (travel: number) => type === 'stop' ? minimum
+      : Math.max(minimum, travel / Math.max(share, 1e-12)),
+    objectRollout: (hit: number) => hit * SLIDING_DISTANCE_SHARE * cos2,
+  };
+}
+
 /** Impact energy in equivalent rolling inches. cueTravel includes cushion losses. */
 export function hitDistance(g: ShotGeometry, type: ShotType, cueTravel: number): number {
-  if (type === 'stop') return minimumHit(g);
-  return Math.max(minimumHit(g), cueTravel / Math.max(cueDistanceShare(g, type), 1e-12));
+  return shotPower(g, type).hitDistance(cueTravel);
 }
 
 /** Unobstructed object-ball roll-out from the same impact energy as the cue route. */
 export function objectTravel(g: ShotGeometry, type: ShotType, cueTravel: number): number {
-  return hitDistance(g, type, cueTravel) * SLIDING_DISTANCE_SHARE * Math.cos(g.cut) ** 2;
+  const power = shotPower(g, type);
+  return power.objectRollout(power.hitDistance(cueTravel));
 }
 
 export interface TraceResult {
@@ -296,7 +311,7 @@ export function pathPowerTravel(points: Vec[], initialDir: Vec): number {
   let retention = 1;
   for (let i = 1; i < points.length; i++) {
     const d = sub(points[i], points[i - 1]);
-    const length = Math.hypot(d.x, d.y);
+    const length = len(d);
     power += length / retention;
     const p = points[i];
     const incoming = length > 1e-9 ? scale(d, 1 / length) : i === 1 ? norm(initialDir) : null;
@@ -364,7 +379,7 @@ export function tracePath(
     let segLen = Infinity;
     if (pending.length > 0) {
       const to = sub(pending[0], pos);
-      segLen = Math.hypot(to.x, to.y);
+      segLen = len(to);
       if (segLen < 1e-9) {
         pending.shift();
         continue;
@@ -405,6 +420,8 @@ export function tracePath(
     if (tWall <= horizon) {
       const contact = add(pos, scale(segDir, tWall));
       for (const p of POCKETS) {
+        if (Math.abs(contact.x - p.captureCenter.x) > p.captureRadius ||
+            Math.abs(contact.y - p.captureCenter.y) > p.captureRadius) continue;
         if (dot(segDir, p.facing) > 0 && dist(contact, p.captureCenter) <= p.captureRadius) {
           tPocket = tWall;
           break;
@@ -432,17 +449,21 @@ export function tracePath(
       }
       rails += 1;
       const w = wall;
+      const bounced = rebound(segDir, w, spin);
+      spin *= CUSHION_SPIN_RETENTION;
+      if (pending.length === 0) {
+        dir = bounced;
+        continue;
+      }
       const wx = pos.x;
       const wy = pos.y;
       const mirrored = reflect(segDir, w);
-      const bounced = rebound(segDir, w, spin);
       const turn = Math.atan2(cross(mirrored, bounced), dot(mirrored, bounced));
       pending = pending.map((p) => {
         const reflected = w === 'x' ? { x: 2 * wx - p.x, y: p.y } : { x: p.x, y: 2 * wy - p.y };
         return add(pos, rotate(sub(reflected, pos), turn));
       });
       dir = rotate(reflect(dir, w), turn);
-      spin *= CUSHION_SPIN_RETENTION;
     } else if (pending.length > 0 && tStop >= segLen - 1e-9) {
       pending.shift(); // reached a slide vertex
     }

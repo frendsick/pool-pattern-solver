@@ -11,8 +11,9 @@ export const sub = (a: Vec, b: Vec): Vec => ({ x: a.x - b.x, y: a.y - b.y });
 export const scale = (a: Vec, s: number): Vec => ({ x: a.x * s, y: a.y * s });
 export const dot = (a: Vec, b: Vec): number => a.x * b.x + a.y * b.y;
 export const cross = (a: Vec, b: Vec): number => a.x * b.y - a.y * b.x;
-export const len = (a: Vec): number => Math.hypot(a.x, a.y);
-export const dist = (a: Vec, b: Vec): number => Math.hypot(a.x - b.x, a.y - b.y);
+// Table coordinates are bounded, so squared lengths cannot overflow.
+export const len = (a: Vec): number => Math.sqrt(dot(a, a));
+export const dist = (a: Vec, b: Vec): number => len(sub(a, b));
 
 export function norm(a: Vec): Vec {
   const l = len(a);
