@@ -3,6 +3,7 @@
 // (ADR-0002). v1 ships one fixed intermediate profile.
 
 import { Vec, add, scale, norm, sub, dist } from './geometry';
+import { maximumContactHit, minimumContactHit, strokeForContact } from './stroke';
 import { BALL_R, Pocket, effectiveAcceptance } from './table';
 import {
   ShotGeometry,
@@ -11,6 +12,7 @@ import {
   MODERATE_SIDESPIN,
   approachDeviation,
   signedRollShare,
+  contactRoll,
   shotPower,
   POCKET_PACE,
   objectTravel,
@@ -151,11 +153,12 @@ export const INTERMEDIATE: SkillProfile = {
   cutSweetMax: deg(30),
   cutGrowth: 1.6, // x1.5 effective aim noise at 48 deg, x1.84 at 60 deg
   thinCutMaxDist: 39.4, // 1 m
-  speedSigma: { stop: 0.04, follow: 0.1, lowTouch: 0.11, stun: 0.13, draw: 0.18 },
-  speedSigmaFloor: { stop: 1, follow: 3, lowTouch: 3.5, stun: 3.5, draw: 4 },
+  speedSigma: { stop: 0.04, follow: 0.1, runThrough: 0.13, lowTouch: 0.11, stun: 0.13, draw: 0.18 },
+  speedSigmaFloor: { stop: 1, follow: 3, runThrough: 3.5, lowTouch: 3.5, stun: 3.5, draw: 4 },
   dirSigma: {
     stop: deg(0.8),
     follow: deg(1.2),
+    runThrough: deg(1.6),
     lowTouch: deg(1.4),
     stun: deg(1.6),
     draw: deg(2.2),
@@ -169,7 +172,7 @@ export const INTERMEDIATE: SkillProfile = {
   straightFollowMultiRailCut: deg(8),
   straightFollowMultiRailReliability: 0.75,
   positionTravelScale: 45,
-  typeReliability: { stop: 0.99, follow: 0.98, lowTouch: 0.96, stun: 0.93, draw: 0.85 },
+  typeReliability: { stop: 0.99, follow: 0.98, runThrough: 0.93, lowTouch: 0.96, stun: 0.93, draw: 0.85 },
   sidespinReliability: 0.85,
   sidespinReferenceDistance: 40,
   sidespinRailDirSigma: deg(1.4),
@@ -380,24 +383,26 @@ export function routeEase(
   skill: SkillProfile,
   powerTravel = travel,
 ): number {
-  return exitEase(g, type, sidespin, firstRailDist, skill)(rails, powerTravel);
+  return exitEase(g, type, sidespin, skill)(rails, powerTravel, firstRailDist);
 }
 
-// Only the rail count and required power change along a traced exit.
-function exitEase(
-  g: ShotGeometry, type: ShotType, sidespin: Sidespin,
-  firstRailDist: number | null, skill: SkillProfile,
-) {
+// Share the stroke limits and pot geometry across the speeds of one exit.
+export function exitEase(g: ShotGeometry, type: ShotType, sidespin: Sidespin, skill: SkillProfile) {
   const power = shotPower(g, type);
+  const roll = contactRoll(type);
+  const minHit = minimumContactHit(g.dCueGhost, roll, sidespin);
+  const maxHit = maximumContactHit(g.dCueGhost, roll, sidespin, skill.hitMax);
   const reliability = routeReliability(type, g.dCueGhost, skill) *
     sidespinReliability(sidespin, g.dCueGhost, skill);
-  const railFac = drawRailFactor(type, firstRailDist, skill);
   const pot = potAtPace(g, g.pocket, skill);
   const soft = pot(g.dBallPocket * POCKET_PACE);
-  return (rails: number, powerTravel: number) => {
+  return (rails: number, powerTravel: number, firstRailDist: number | null) => {
     if (powerTravel + 1e-9 < power.minTravel || soft <= 0) return 0;
     const hit = power.hitDistance(powerTravel);
-    return reliability * (rails === 0 ? 1 : railFac) *
+    if (hit + 1e-9 < minHit || hit > maxHit + 1e-9) return 0;
+    // The limit for reaching roll is inclusive. Launch power is exclusive.
+    if (hit >= maxHit - 1e-9 && !strokeForContact(g.dCueGhost, hit, roll, sidespin, skill.hitMax)) return 0;
+    return reliability * (rails === 0 ? 1 : drawRailFactor(type, firstRailDist, skill)) *
       railRouteFactor(type, g.cut, rails, skill) * powerFactor(hit, skill) *
       (pot(power.objectRollout(hit)) / soft);
   };
@@ -450,7 +455,7 @@ export function* walkExit(
   step: number,
   includeSegStart: boolean,
 ): Generator<ExitStep> {
-  const ease = exitEase(g, type, sidespin, firstSeg, skill);
+  const ease = exitEase(g, type, sidespin, skill);
   let s = 0; // cumulative travel at the start of the segment
   let power = 0;
   let retention = 1;
@@ -477,7 +482,7 @@ export function* walkExit(
         point: add(a, scale(d, t)),
         rails: i,
         dirAt: d,
-        ease: ease(i, (power + t / retention) / eta),
+        ease: ease(i, (power + t / retention) / eta, firstSeg),
       };
     }
     s += segLen;

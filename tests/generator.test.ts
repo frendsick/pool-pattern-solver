@@ -47,8 +47,8 @@ describe('solver-validated generator', () => {
   }, 120000);
 
   it('keeps a continuation that crosses the score floor through rounded quadrature weights', () => {
-    const zeros = { stop: 0, follow: 0, stun: 0, lowTouch: 0, draw: 0 };
-    const ones = { stop: 1, follow: 1, stun: 1, lowTouch: 1, draw: 1 };
+    const zeros = { stop: 0, follow: 0, stun: 0, runThrough: 0, lowTouch: 0, draw: 0 };
+    const ones = { stop: 1, follow: 1, stun: 1, runThrough: 1, lowTouch: 1, draw: 1 };
     const skill = { ...INTERMEDIATE, aimSigma: 0, throwSigma: 0,
       speedSigma: zeros, speedSigmaFloor: zeros, dirSigma: zeros, typeReliability: ones,
       stopDrift: 0, railNoise: 0, railDirSigma: 0, sidespinRailDirSigma: 0,

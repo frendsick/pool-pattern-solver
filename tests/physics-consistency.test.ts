@@ -36,7 +36,7 @@ describe('physical shot constraints', () => {
     const g = geometry(8);
     expect(finalSafetyRoute(add(g.ghost, scale(g.cueDir, -20)), ball, INTERMEDIATE)!.type)
       .not.toBe('stop');
-    expect(finalSafetyRoute(vec(50, 8), ball, INTERMEDIATE)!.type).toBe('stop');
+    expect(finalSafetyRoute(vec(50, 16), ball, INTERMEDIATE)!.type).toBe('stop');
     expect(shots.departureDir(geometry(0.5), 'stun')).not.toBeNull();
   });
 
@@ -84,7 +84,7 @@ describe('physical shot constraints', () => {
     const trace = vi.spyOn(shots, 'traceShot');
     try {
       const skill = { ...INTERMEDIATE, aimSigma: 0,
-        dirSigma: { stop: 0, follow: 0, stun: 0, lowTouch: 0, draw: 0 } };
+        dirSigma: { stop: 0, follow: 0, stun: 0, runThrough: 0, lowTouch: 0, draw: 0 } };
       expectedNextPot(g.ghost, shots.departureDir(g, 'draw')!, 40, 'draw', 0, [],
         zoneContext(vec(60, 25), pocket, []), skill, 0, { g, pocket }, curve);
       expect(trace.mock.calls.length).toBeGreaterThan(1);
@@ -120,7 +120,7 @@ describe('physical shot constraints', () => {
     // Full rolling follow keeps about 16% of the object ball's travel.
     expect(travel).toBeCloseTo(25 * shots.POCKET_PACE * 0.16, 1);
     expect(shots.hitDistance(g, 'follow', travel)).toBeCloseTo(
-      shots.hitDistance(g, 'stop', 0), 6,
+      shots.hitDistance({ ...g, dCueGhost: 6 }, 'stop', 0), 6,
     );
   });
 

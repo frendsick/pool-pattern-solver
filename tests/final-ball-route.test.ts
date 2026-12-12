@@ -46,12 +46,27 @@ describe('final ball safety Route (issue #18)', () => {
   it('plays a straight-in 9 as a safe stop and keeps the cue off a scratch', () => {
     // Cue dead behind the 9, straight into the top side pocket: the stop shot
     // (easiest type) leaves the cue put — no scratch — and wins the tie-break.
-    const route = finalSafetyRoute(vec(50, 8), vec(50, 25), INTERMEDIATE)!;
+    const route = finalSafetyRoute(vec(50, 16), vec(50, 25), INTERMEDIATE)!;
     expect(route).not.toBeNull();
     expect(route.pocket.id).toBe('TS');
     expect(route.type).toBe('stop');
     expect(route.potProb).toBeGreaterThan(0.95);
     expect(route.noScratch).toBeCloseTo(1, 5);
+  });
+
+  it('keeps the longer straight 9 safe when stopping would require a faster hit', () => {
+    const route = finalSafetyRoute(vec(50, 8), vec(50, 25), INTERMEDIATE)!;
+    expect(route.pocket.id).toBe('TS');
+    expect(route.potProb).toBeGreaterThan(0.95);
+    expect(route.noScratch).toBeCloseTo(1, 5);
+    expect(route.rails).toBe(0);
+    expect(route.travel).toBeLessThan(6);
+  });
+
+  it('tries a firmer stroke when the slowest pot loses the required spin', () => {
+    const route = finalSafetyRoute(vec(75, 25), vec(34, 25), INTERMEDIATE)!;
+    expect(route.noScratch).toBeGreaterThan(0.95);
+    expect(route.potProb).toBeGreaterThan(0.4);
   });
 
   it('prices a forced scratch through pocketRisk (no route avoids the pocket)', () => {

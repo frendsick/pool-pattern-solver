@@ -16,7 +16,7 @@ import {
 } from './geometry';
 import { Layout, Pocket, POCKETS, MIN_X, MAX_X, MIN_Y, MAX_Y } from './table';
 import {
-  ShotType,
+  MOVING_SHOTS,
   shotGeometry,
   tracePath,
   caromLocus,
@@ -74,7 +74,7 @@ function alignedCuts(
       const g = shotGeometry(cue, ball, pocket);
       if (!g) continue;
       let best = Infinity;
-      for (const type of ['follow', 'stun', 'lowTouch', 'draw'] as ShotType[]) {
+      for (const type of MOVING_SHOTS) {
         const locus = caromLocus(g, type);
         if (!locus) continue;
         const tr = tracePath(g.ghost, locus.dir, MAX_ROUTE * locus.eta, others, { maxRails: 3 });

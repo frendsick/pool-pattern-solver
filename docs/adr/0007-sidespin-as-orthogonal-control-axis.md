@@ -8,8 +8,11 @@ idealized, explainable, and priced through the Skill Profile rather than by a
 time-stepped physics simulation.
 
 Sidespin is now part of the model, but not as another Shot Type. Shot Type stays
-the vertical cue-ball action: stop, follow, stun, touch of low, or draw.
+the vertical cue-ball action: stop, follow, stun, stun-run-through, touch of low, or draw.
 Sidespin is a signed left/right control axis composed with those actions.
+The [stroke check](./0001-idealized-four-shot-type-cue-ball-model.md)
+reserves room for both offsets on the cue ball. The cushion model still
+receives the selected sidespin setting.
 
 ## Decision
 

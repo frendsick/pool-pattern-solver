@@ -49,7 +49,10 @@ describe('simpler routes over long multi-rail follow', () => {
     const s7 = pattern!.shots[2];
     const s8 = pattern!.shots[3];
     expect(s7.ball.num).toBe(7);
-    expect(s7.rails).toBe(0);
+    // The old straight route relied on more than half a radius of tip
+    // offset on both the 6 and 8. A short rebound can leave an easy 8.
+    expect(s7.rails).toBeLessThanOrEqual(1);
+    expect(s8.cutDeg).toBeLessThan(20);
     expect(s7.travel).toBeLessThan(30);
     expect(dist(s7.landing!, s7.ball.pos)).toBeLessThan(30);
 

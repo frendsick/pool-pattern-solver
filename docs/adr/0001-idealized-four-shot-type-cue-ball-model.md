@@ -8,3 +8,18 @@ The solver predicts cue-ball travel with four idealized shot types: stop, follow
 
 - Sidespin is modeled by ADR-0007 as an orthogonal control axis. Its first implementation changes cushion rebound only. Squirt, swerve, and object-ball throw remain outside the model.
 - Routes the model cannot express (banks, masse, and deferred sidespin effects) are invisible to the solver. The "best" pattern is best within the idealized vocabulary only.
+
+## Amendment for [#50](https://github.com/frendsick/pool-pattern-solver/issues/50)
+
+A Shot Type describes the action at contact. The same low tip position
+can produce draw, stun, or follow as the approach gets longer. Search
+still proposes named caroms. It now includes stun-run-through between
+stun and follow. A drag draw reaches the touch-of-low carom after losing
+most of its backspin on the cloth.
+
+We solve for cue-ball launch speed and vertical tip position from the
+requested impact. A level cue must fit both offsets inside the same
+[practical tip limit](https://drdavepoolinfo.com/bd_articles/2009/april09.pdf).
+The selected stroke must also reach contact within the player's power
+limit. This keeps the search analytical and the app usable offline.
+The [reference simulation](../physics-benchmark.md) runs separately.

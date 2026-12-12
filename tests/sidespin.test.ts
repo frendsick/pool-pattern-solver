@@ -159,6 +159,7 @@ describe('sidespin cue-ball model', () => {
       ghost: vec(50, 22.75),
       cutDeg: 20,
       potProb: 0.9,
+      stroke: { speed: 1, height: 0.4 },
       type: 'follow',
       sidespin: 0.5,
       path: [vec(50, 22.75), vec(70, 22.75)],

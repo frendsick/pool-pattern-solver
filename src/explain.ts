@@ -2,19 +2,21 @@
 // one-sentence description of the pocket, route, and position play.
 
 import { dist } from './geometry';
-import { spinName } from './instruction';
-import { ShotType, Sidespin } from './shots';
+import { isDragDraw, spinName } from './instruction';
+import { Sidespin } from './shots';
 import { SkillProfile, distanceSigma } from './skill';
 import type { PlannedShot } from './solver';
 
 const pct = (v: number) => `${Math.min(99, Math.round(v * 100))}%`;
 
-function typePhrase(type: ShotType): string {
-  switch (type) {
+function typePhrase(shot: PlannedShot): string {
+  switch (shot.type) {
+    case null: return 'A pot';
     case 'stop': return 'Stop shot';
     case 'follow': return 'A natural rolling follow';
+    case 'runThrough': return 'A stun-run-through';
     case 'stun': return 'A stun off the tangent line';
-    case 'lowTouch': return 'A touch of low (slight draw)';
+    case 'lowTouch': return isDragDraw(shot) ? 'A drag draw' : 'A touch of low (slight draw)';
     case 'draw': return 'A draw';
   }
 }
@@ -50,7 +52,7 @@ export function explainShot(
     // Final ball: a Route chosen for safety (no next window to play for), so the
     // cue ball is left clear of a scratch rather than positioned.
     const safe = shot.type
-      ? ` ${typePhrase(shot.type)}${spinPhrase(shot.sidespin)}${railsPhrase(shot.rails)} keeps the cue ball clear of a scratch.`
+      ? ` ${typePhrase(shot)}${spinPhrase(shot.sidespin)}${railsPhrase(shot.rails)} keeps the cue ball clear of a scratch.`
       : '';
     return `${intro}${safe} Pot ${pct(shot.potProb)}. Finish the rack.`;
   }
@@ -75,7 +77,7 @@ export function explainShot(
           : `the Position Window (${Math.round(shot.zoneLen)}″ of the path lies inside it`;
       zone = ` It targets ${size}${entryPhrase(shot.entryDeg, margin)}).`;
     }
-    route = `${typePhrase(shot.type)}${spinPhrase(shot.sidespin)}${railsPhrase(shot.rails)} sends the cue ball into position for the ${next.ball.num}.${zone}`;
+    route = `${typePhrase(shot)}${spinPhrase(shot.sidespin)}${railsPhrase(shot.rails)} sends the cue ball into position for the ${next.ball.num}.${zone}`;
   }
   return `${intro} ${route} Pot ${pct(shot.potProb)}, position ${pct(shot.eNext ?? 0)}.`;
 }

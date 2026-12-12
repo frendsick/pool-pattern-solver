@@ -7,7 +7,7 @@ import { Vec, add, sub, scale, norm, rotate, dist, cross, segmentClearsCircle } 
 import { BALL_R, CUE_OBSTACLE_CLEARANCE, TABLE_W, TABLE_H, MIN_X, MAX_X, MIN_Y, MAX_Y, Pocket, onTable } from './table';
 import {
   ShotGeometry,
-  ShotType,
+  MOVING_SHOTS,
   SIDESPINS,
   shotGeometry,
   minCueTravel,
@@ -230,7 +230,7 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
     }
     best = sat(v) * routeEase(g, 'stop', 0, 0, 0, null, skill);
   }
-  for (const type of ['follow', 'stun', 'lowTouch', 'draw'] as ShotType[]) {
+  for (const type of MOVING_SHOTS) {
     // Exit landings walked along the landing locus (caromLocus): the carom
     // path's tangent-line slide scales with travel, so every travel's landing
     // sits on this one ray off the ghost.
