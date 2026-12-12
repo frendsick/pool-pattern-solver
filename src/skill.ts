@@ -8,7 +8,7 @@ import {
   ShotGeometry,
   ShotType,
   Sidespin,
-  MAX_MODELED_SIDESPIN,
+  MODERATE_SIDESPIN,
   approachDeviation,
   signedRollShare,
   minCueTravel,
@@ -109,9 +109,11 @@ export interface SkillProfile {
    * cue-to-ball distance (see routeReliability).
    */
   typeReliability: Record<ShotType, number>;
-  /** Clean execution reliability for half-maximum sidespin. */
+  /** Clean execution reliability for moderate spin at the reference distance. */
   sidespinReliability: number;
-  /** Extra rebound-direction error per cushion for half-maximum sidespin. */
+  /** Cue travel before contact, in inches, where the full sidespin cost applies. */
+  sidespinReferenceDistance: number;
+  /** Extra rebound-direction error per cushion for moderate sidespin. */
   sidespinRailDirSigma: number;
   /**
    * Draw (and, half as much, a touch of low) needs the cue ball to have room
@@ -170,6 +172,7 @@ export const INTERMEDIATE: SkillProfile = {
   positionTravelScale: 45,
   typeReliability: { stop: 0.99, follow: 0.98, lowTouch: 0.96, stun: 0.93, draw: 0.85 },
   sidespinReliability: 0.85,
+  sidespinReferenceDistance: 40,
   sidespinRailDirSigma: deg(1.4),
   drawRailRoom: 10,
   handDirEase: 0.5,
@@ -320,11 +323,15 @@ export function routeReliability(
 }
 
 function sidespinScale(sidespin: Sidespin): number {
-  return Math.abs(sidespin) / MAX_MODELED_SIDESPIN;
+  return Math.abs(sidespin) / MODERATE_SIDESPIN;
 }
 
-export function sidespinReliability(sidespin: Sidespin, skill: SkillProfile): number {
-  return sidespin === 0 ? 1 : Math.pow(skill.sidespinReliability, sidespinScale(sidespin));
+export function sidespinReliability(sidespin: Sidespin, shotDist: number, skill: SkillProfile): number {
+  if (sidespin === 0) return 1;
+  // Ease the stroke on short approaches. Keep the existing long-shot cost
+  // until measured execution data supports extrapolating beyond it.
+  const distance = Math.min(1, shotDist / skill.sidespinReferenceDistance);
+  return Math.pow(skill.sidespinReliability, sidespinScale(sidespin) * distance);
 }
 
 /**
@@ -371,7 +378,7 @@ export function routeEase(
   const railFac = rails === 0 ? 1 : drawRailFactor(type, firstRailDist, skill);
   return (
     routeReliability(type, g.dCueGhost, skill) *
-    sidespinReliability(sidespin, skill) *
+    sidespinReliability(sidespin, g.dCueGhost, skill) *
     railFac *
     railRouteFactor(type, g.cut, rails, skill) *
     powerFactor(hitDistance(g, type, powerTravel), skill) *

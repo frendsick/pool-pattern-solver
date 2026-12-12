@@ -126,10 +126,13 @@ reliability, landing spread, and zone feasibility:
 - `speedSigmaFloor`: minimum landing-distance uncertainty by shot type.
 - `dirSigma`: shot-type departure-direction uncertainty.
 - `railDirSigma`: added direction uncertainty per rail.
-- `sidespinReliability`: clean execution reliability for half-maximum
-  sidespin.
+- `sidespinReliability`: clean execution reliability for moderate sidespin at
+  the reference distance. The cost scales with tip offset.
+- `sidespinReferenceDistance`: cue-to-contact distance at which the full
+  execution cost applies. Shorter approaches reduce the cost in both Route
+  search and onward control. The distance after contact has no effect on it.
 - `sidespinRailDirSigma`: added rebound-direction uncertainty per rail for
-  half-maximum sidespin, scaled by the chosen sidespin amount.
+  moderate sidespin, scaled by the chosen amount independently of approach distance.
 - `drawDistFactor`: long-shot draw difficulty multiplier.
 - `drawShortEase`: short-shot draw reliability easing.
 - `stopDrift`: distance-dependent drift for stop shots.
@@ -209,10 +212,13 @@ These parameters define the idealized cue-ball physics used by both route
 search and zone onward-control checks:
 
 - `ShotType`: the set of available vertical cue-ball actions.
-- `SIDESPINS`, `Sidespin`, and `MAX_MODELED_SIDESPIN`: the left/right spin
+- `SIDESPINS`, `Sidespin`, and `MODERATE_SIDESPIN`: the left/right spin
   control axis composed with ShotType. Values are normalized by maximum
-  practical side offset. V1 enumerates no spin plus half-maximum left/right
-  spin.
+  practical side offset. Search starts with no spin, then tries light,
+  moderate, and firm spin in both directions. The moderate offset anchors
+  reliability and rebound uncertainty independently of the strongest option.
+  `spinName` in [src/instruction.ts](../src/instruction.ts) supplies the
+  same amount and direction to the shot picker, instructions, and explanations.
 - `LOW_TOUCH`: how far the touch-of-low action sits between stun and draw.
 - `POCKET_PACE`: object-ball roll-out margin as a multiplier of the
   ball-to-pocket distance, shared by minimum travel and playback.
@@ -345,6 +351,7 @@ and position expectation:
 - `WALK_STEP`: sampling interval along route paths.
 - `SearchMode` and `SCREEN_WALK_STEP`: screening uses a coarse locus walk
   to propose landings. Full search keeps the exact curved-route samples.
+  The exact walk ends when even a rail-free path requires the maximum hit.
   Selected landings and uncertainty samples still use `traceShot` in either
   mode. Screening scores are ordering hints, never accepted puzzle scores.
 - `ZONE_VMIN`: minimum effective value while identifying usable path runs.
@@ -413,7 +420,11 @@ Authoritative source: [src/solver.ts](../src/solver.ts).
 
 These parameters affect global pattern selection:
 
-- `BEAM`: number of nodes retained per layer.
+- `BEAM` limits the number of nodes kept per layer. When full search has
+  more candidates than places, it first keeps distinct leaves. For the same
+  next pocket, a landing within one ball radius of a higher-ranked leave
+  can fill a spare place. This keeps similar spin choices from crowding
+  out other angles. Screening keeps its original score order.
 - `EVAL_CAP`: number of route candidates fully evaluated per expansion pass.
 - `SCREEN_BEAM`, `SCREEN_EVAL_CAP`, and `SCREEN_GRID_STEP`: search width,
   candidate evaluation limit, and backward-grid pitch used by `screenLayout`.

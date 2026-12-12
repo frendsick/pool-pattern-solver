@@ -243,7 +243,7 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
     // Try the natural route first. A spin exit can only improve control
     // after a cushion, and only up to its own execution ceiling.
     for (const sidespin of SIDESPINS) {
-      const spinCap = cap * sidespinReliability(sidespin, skill);
+      const spinCap = cap * sidespinReliability(sidespin, g.dCueGhost, skill);
       if (spinCap <= best) continue;
       const tr = tracePath(g.ghost, locus.dir, CONTROL_RANGE * locus.eta, z.obstacles, {
         maxRails: 3, sidespin,
@@ -272,7 +272,7 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
 
 /**
  * onwardControl depends on the cue position only through the cut angle, its
- * side of the aim line, and (for draw reliability) the cue-to-ghost distance:
+ * side of the aim line, and (for draw and sidespin reliability) the cue-to-ghost distance:
  * every exit line is traced from the fixed ghost ball. Quantizing those
  * (0.25° cuts, 4″ distances) and memoizing per context makes onward-gated
  * zoneValue cheap enough for the route search to use the same gated zones

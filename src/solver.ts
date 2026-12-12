@@ -11,7 +11,7 @@ import {
   sub,
   dist,
 } from './geometry';
-import { Ball, Layout, Pocket, POCKETS } from './table';
+import { BALL_R, Ball, Layout, Pocket, POCKETS } from './table';
 import {
   ShotGeometry,
   ShotType,
@@ -268,7 +268,25 @@ function expandPass(
     });
   }
   sortChildren(children);
-  return children.slice(0, mode === 'screen' ? SCREEN_BEAM : BEAM);
+  if (mode === 'screen') return children.slice(0, SCREEN_BEAM);
+  if (children.length <= BEAM) return children;
+
+  // Several spin amounts can reach almost the same leave. Give distinct
+  // next shots space first, then fill spare places with nearby alternatives.
+  const beam: Node[] = [];
+  const nearby: Node[] = [];
+  for (const child of children) {
+    const { pocket, cuePos } = child.pending;
+    if (beam.some(({ pending }) =>
+      pending.pocket === pocket && dist(pending.cuePos, cuePos) < BALL_R
+    )) {
+      nearby.push(child);
+    } else {
+      beam.push(child);
+      if (beam.length === BEAM) break;
+    }
+  }
+  return beam.concat(nearby.slice(0, BEAM - beam.length));
 }
 
 

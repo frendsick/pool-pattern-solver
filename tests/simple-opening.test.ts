@@ -38,10 +38,10 @@ describe('a clean stop-in opening is not re-routed to dodge a later graze (seed 
     expect(pattern).not.toBeNull();
 
     const open = pattern!.shots[0];
-    // The cue is already near the 2's window; the opener should barely move it.
-    expect(open.rails).toBe(0);
-    expect(open.travel ?? 0).toBeLessThan(20);
-    // Specifically not the regressed line (a multi-inch rail follow).
-    expect(open.type === 'follow' && open.rails >= 1).toBe(false);
+    // A 20.2" direct stun leaves the 2 for a one-rail follow with light spin.
+    // Keep the opener simple even when spin helps on the next shot.
+    expect(open).toMatchObject({ type: 'stun', rails: 0, sidespin: 0 });
+    expect(open.travel).toBeLessThan(21);
+    expect(pattern!.shots[1]).toMatchObject({ type: 'follow', rails: 1, sidespin: 0.25 });
   });
 });
