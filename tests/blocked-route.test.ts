@@ -41,14 +41,11 @@ describe('blocked cue-ball routes lose to open lanes (seed 1147167)', () => {
     const pattern = solve(layout, INTERMEDIATE);
     expect(pattern).not.toBeNull();
 
-    const s1 = pattern!.shots[0];
-    // The old blocked route was 6 -> BS, a one-rail follow grazing the 9.
-    expect(!(s1.pocket.id === 'BS' && s1.type === 'follow' && s1.rails >= 1)).toBe(true);
-
-    // No shot's cue path is allowed to thread (within a ball radius of) a ball
-    // it is not playing position for. The chosen pattern clears by ~5.6".
+    // The old one-rail follow grazed the 9. A route to the same pocket
+    // with an open path is fine. Check the actual clearance on every leg.
     for (const shot of pattern!.shots) {
       const later = layout.balls.filter((b) => b.num > shot.ball.num);
+      expect(shot.path).not.toBeNull();
       expect(minNonTargetGap(shot.path, later)).toBeGreaterThan(BALL_R);
     }
 

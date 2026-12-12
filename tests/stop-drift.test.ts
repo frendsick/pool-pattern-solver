@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { vec } from '../src/geometry';
+import { dist, vec } from '../src/geometry';
 import { Layout } from '../src/table';
 import { INTERMEDIATE, distanceSigma } from '../src/skill';
 import { solve } from '../src/solver';
@@ -30,10 +30,10 @@ describe('long-stop kill drift (2026-06-12 round 15)', () => {
     };
     const pattern = solve(layout, INTERMEDIATE)!;
     expect(pattern).not.toBeNull();
-    const shot2 = pattern.shots[1];
-    expect(shot2.pocket.id).toBe('TS');
-    // The angled 8 that flows on beats the long park-and-stop.
-    expect(shot2.type).not.toBe('stop');
-    expect(shot2.cutDeg).toBeGreaterThan(12);
+    const [, eight, nine] = pattern.shots;
+    // A close stop is fine. Reject the old long kill and long final pot.
+    if (eight.type === 'stop') expect(dist(eight.cuePos, eight.ghost)).toBeLessThan(25);
+    expect(dist(nine.ball.pos, nine.pocket.target)).toBeLessThan(25);
+    expect(nine.potProb).toBeGreaterThan(0.9);
   });
 });

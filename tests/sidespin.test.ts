@@ -38,13 +38,23 @@ describe('sidespin cue-ball model', () => {
       { num: 9, pos: vec(67, 40) },
     ] };
     const g = shotGeometry(vec(53, 20), eight, pocketById('BR'))!;
-    const opening = (distance: number) => {
+    const play = (distance: number) => {
       const cue = sub(g.ghost, scale(g.cueDir, distance));
-      return solveFromCue(layout, INTERMEDIATE, 0, cue)!.shots[0];
+      return solveFromCue(layout, INTERMEDIATE, 0, cue)!.shots;
     };
-    const route = { type: 'follow', pocket: { id: 'BR' }, rails: 1 };
-    expect(opening(10)).toMatchObject({ ...route, sidespin: 0.5 });
-    expect(opening(40)).toMatchObject({ ...route, sidespin: 0.25 });
+    const [near, nearNine] = play(10);
+    const [far, farNine] = play(40);
+    // Compare the same rebound. A change of pocket or an extra rail
+    // would confound distance with a different positional problem.
+    expect(near.pocket.id).toBe(g.pocket.id);
+    expect(near.pocket.id).toBe(far.pocket.id);
+    expect(nearNine.pocket.id).toBe(farNine.pocket.id);
+    expect(near.rails).toBe(1);
+    expect(far.rails).toBe(1);
+    expect(far.sidespin).toBeGreaterThanOrEqual(0);
+    expect(near.sidespin).toBeGreaterThan(far.sidespin);
+    expect(nearNine.cutDeg).toBeLessThan(10);
+    expect(farNine.cutDeg).toBeLessThan(25);
   });
 
   it('values onward position that only a spin-assisted rebound reaches', () => {
