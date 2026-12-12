@@ -6,10 +6,10 @@ diagram with pie-shaped position windows and arrowed cue-ball routes. The whole 
 is a static client-side app (Vite + TypeScript, no backend). The solver runs in the
 browser. It ships as an installable, fully-offline **PWA** (`vite-plugin-pwa` precaches
 every build asset). It is installed onto Android over USB + `adb reverse` to `localhost`
-rather than hosted, and on phones the layout
-stacks into a column (caption / table / controls) with the table kept in its landscape
-orientation, via CSS + a `getScreenCTM` pointer mapping.
-See `docs/adr/0007-installable-offline-pwa-no-hosting.md`.
+as described in [ADR-0007](docs/adr/0007-installable-offline-pwa-no-hosting.md).
+The phone layout has changed since that decision. CSS rotates the table on
+portrait phones and places the controls beside the table on short landscape
+screens. Pointer input uses `getScreenCTM` in both orientations.
 
 For domain vocabulary (Pattern, Layout, Position Window, Route, Shot Type, Run-out
 Probability, etc.) see `CONTEXT.md`. For the load-bearing design decisions see `docs/adr/`.
@@ -39,9 +39,10 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
 | `generation.ts` | 50 | Worker message types and pattern transfer. Sends backward grids and restores zone lookup functions and the surface cache. | `generator`(types), `skill`(types), `value` |
 | `interaction.ts` | 102 | Hit-testing & clamping for drag: point-in-polygon, legal cue position, `wholeTablePolygon`. | `geometry`, `table` |
 | `scene.ts` | 162 | Builds a `Scene` (one Pattern step) for the renderer: gathers window polygons, paths, ghosts. Shared by app and snapshot tool. | `geometry`, `table`, `skill`, `solver`, `zone`, `render`, `interaction` |
-| `render.ts` | 199 | Pure SVG renderer + `svgToTablePoint` inverse mapping. No DOM events. | `geometry`, `table` |
+| `render.ts` | 265 | Pure SVG renderer + `svgToTablePoint` inverse mapping. No DOM events. | `geometry`, `table` |
 | `playback.ts` | 165 | Kinematic shot replay (ADR-0006): maps animation time `t` to ball positions along the solver's already-traced geometry under one rolling-friction constant. Pure, no DOM/time. | `geometry`, `shots`, `solver`(types) |
-| `main.ts` | 407 | App entry: DOM wiring, puzzle lifecycle, step navigation, drag handlers (opening cue + alternative leave), the per-shot `requestAnimationFrame` playback loop, calls scene/render. | `skill`, `generation`, `generator`(types), `geometry`, `table`, `solver`, `scene`, `render`, `playback`, `interaction` |
+| `instruction.ts` | 37 | Shot names, cut direction and cue-ball travel for practice controls. | `geometry`, `solver`(types) |
+| `main.ts` | 616 | App entry: DOM wiring, puzzle lifecycle, step navigation, drag handlers (opening cue + alternative leave), the per-shot `requestAnimationFrame` playback loop, calls scene/render. | `instruction`, `skill`, `generation`, `generator`(types), `geometry`, `table`, `solver`, `scene`, `render`, `playback`, `interaction` |
 
 ### Dependency layering
 
@@ -248,7 +249,9 @@ main.ts (DOM ready)
 ```
 
 `scene.ts` and `render.ts` are pure (no DOM events) so the snapshot tool
-(`scripts/snapshot.ts`) reuses them headlessly. `main.ts` owns all event wiring.
+(`scripts/snapshot.ts`) reuses them headlessly. `main.ts` handles practice controls
+and updates the instructions and diagram key for the current shot. The shot picker
+and instructions use native popovers so opening them keeps the table in place.
 
 ---
 

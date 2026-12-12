@@ -6,7 +6,8 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#111619" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#11121d" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -16,17 +17,22 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-5m0-3v-.2"/></symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+      <symbol id="shuffle" viewBox="0 0 24 24"><path d="M3 6h2c6 0 7 12 13 12h3m-3-3 3 3-3 3M3 18h2c2 0 3-1 5-4m4-5c1-2 2-3 4-3h3m-3-3 3 3-3 3"/></symbol>
+      <symbol id="eye" viewBox="0 0 24 24"><path d="M3 3l18 18M10 5q7-1 12 7l-3 4M6 6l-4 6q6 10 15 6M9 9a4 4 0 0 0 6 6"/></symbol>
+      <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+      <symbol id="triangle" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" fill="currentColor"/></symbol>
+      <symbol id="square" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1" fill="currentColor"/></symbol>
+    </svg>
     <main id="app">
-      <section class="table-stage" aria-label="Practice layout">
-        <div id="table" class="table" tabindex="0" role="group"
-          aria-label="Pool table" aria-describedby="tableHelp"></div>
-        <p id="caption" class="caption" role="status"></p>
-      </section>
-
-      <footer class="controls">
+      <header>
+        <h1><span class="logo" aria-hidden="true"><b>9</b></span> Pattern Solver</h1>
         <label class="ball-count">
-          Balls left
-          <select id="ballCount">
+          <span>Total balls</span>
+          <select id="ballCount" title="Number of object balls in the starting layout">
             <option>2</option>
             <option selected>3</option>
             <option>4</option>
@@ -36,24 +42,58 @@
             <option>8</option>
             <option>9</option>
           </select>
+          <svg aria-hidden="true"><use href="#down"/></svg>
         </label>
-        <nav class="ball-strip" aria-label="Pattern controls">
-          <div id="shotSelection" class="shot-selection" hidden>
-            <button id="hide" class="quiet">Hide</button>
-            <button id="overview" class="quiet" aria-label="Show whole pattern">All</button>
-            <div id="balls" class="shot-strip"></div>
+        <button id="newLayout" aria-label="New layout" title="New layout">
+          <svg aria-hidden="true"><use href="#shuffle"/></svg><span>New layout</span>
+        </button>
+      </header>
+
+      <section class="table-stage" aria-label="Practice layout">
+        <div id="table" class="table" tabindex="0" role="group"
+          aria-label="Pool table" aria-describedby="tableHelp"></div>
+        <p id="caption" class="caption" role="status"></p>
+      </section>
+
+      <footer class="controls">
+        <div class="lesson">
+          <button id="picker" popovertarget="shotSelection" aria-label="Select shot" hidden>
+            <span></span><svg aria-hidden="true"><use href="#down"/></svg>
+          </button>
+          <div class="subject">
+            <p id="probability"></p>
+            <h2 id="instruction"></h2>
           </div>
-          <div class="strip-actions">
-            <button id="restoreLine" class="quiet" hidden>Reset cue</button>
-            <button id="reveal" class="primary" disabled>Reveal</button>
-            <div id="playbackControls" class="strip-playback" hidden>
-              <button id="prev" class="icon quiet" aria-label="Previous ball" title="Previous ball">&#8249;</button>
-              <button id="play" class="icon" aria-label="Play shot and advance" title="Play shot and advance">&#9654;</button>
-              <button id="next" class="icon quiet" aria-label="Next ball" title="Next ball">&#8250;</button>
-            </div>
-            <button id="newLayout" class="icon quiet" aria-label="New layout" title="New layout">&#8635;</button>
-          </div>
+          <button id="showKey" class="icon" popovertarget="legend" aria-label="Shot instructions and diagram key" title="Shot instructions and diagram key" hidden>
+            <svg aria-hidden="true"><use href="#info"/></svg>
+          </button>
+        </div>
+        <div id="legend" popover>
+          <div id="summary"><strong></strong><p></p></div>
+          <span><i class="route"></i>Cue route</span>
+          <span><i class="pot"></i>Pot line</span>
+          <span id="windowKey"><i class="window"></i>Position window</span>
+          <span id="altKey"><i class="alt"></i>Alternative</span>
+          <span id="landingKey"><i class="landing"></i>Landing</span>
+        </div>
+        <nav id="shotSelection" popover aria-label="Select shot">
+          <button id="overview" aria-label="Show whole pattern">All</button>
+          <div id="balls"></div>
+          <button id="hide" class="icon" aria-label="Hide pattern" title="Hide pattern">
+            <svg aria-hidden="true"><use href="#eye"/></svg>
+          </button>
         </nav>
+        <div class="actions">
+          <button id="restoreLine" hidden>Reset cue</button>
+          <button id="reveal" class="primary" disabled>
+            <span>Reveal pattern</span><svg aria-hidden="true"><use href="#arrow"/></svg>
+          </button>
+          <div id="playbackControls" hidden>
+            <button id="prev" class="icon" aria-label="Previous ball" title="Previous ball"><svg aria-hidden="true"><use href="#chevron"/></svg></button>
+            <button id="play" class="primary" aria-label="Play shot and advance"><svg aria-hidden="true"><use href="#triangle"/></svg><span>Play shot</span></button>
+            <button id="next" class="icon" aria-label="Next ball" title="Next ball"><svg aria-hidden="true"><use href="#chevron"/></svg></button>
+          </div>
+        </div>
       </footer>
       <p id="stepLabel" class="sr-only" role="status"></p>
       <p id="tableHelp" class="sr-only">

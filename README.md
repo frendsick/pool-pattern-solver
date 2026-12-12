@@ -18,8 +18,11 @@ npm test        # unit tests + golden principle scenarios
 npm run build   # type-check + production bundle
 ```
 
-The current layout's seed is kept in the URL hash (`#s=12345`), so layouts
-are shareable and reproducible.
+The URL hash stores the layout seed and ball count (`#s=12345&n=3`).
+Select **Reveal pattern** to see the cue route and Position Window.
+**Total balls** sets the number of object balls in the starting layout.
+Tap the current ball to select another shot or see the whole Pattern.
+The info button opens the shot instructions and diagram key.
 
 ## Install on Android (offline PWA, no hosting)
 

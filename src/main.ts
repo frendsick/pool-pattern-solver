@@ -1,3 +1,4 @@
+import { shotInstruction, shotName } from './instruction';
 import { INTERMEDIATE } from './skill';
 import type { GeneratedPuzzle } from './generator';
 import { unpackPuzzle } from './generation';
@@ -23,6 +24,15 @@ const MAX_BALLS = 9;
 const DEFAULT_BALLS = 3;
 
 const el = {
+  picker: document.getElementById('picker') as HTMLButtonElement,
+  showKey: document.getElementById('showKey') as HTMLButtonElement,
+  summary: document.getElementById('summary')!,
+  probability: document.getElementById('probability')!,
+  instruction: document.getElementById('instruction')!,
+  legend: document.getElementById('legend')!,
+  windowKey: document.getElementById('windowKey')!,
+  altKey: document.getElementById('altKey')!,
+  landingKey: document.getElementById('landingKey')!,
   table: document.getElementById('table')!,
   caption: document.getElementById('caption')!,
   stepLabel: document.getElementById('stepLabel')!,
@@ -78,6 +88,24 @@ let playbackFinished = false;
 type PlayState = { index: number; pb: ShotPlayback; start: number; raf: number };
 let playState: PlayState | null = null;
 
+function ballChip(num: number): string {
+  return `<span class="ball-chip ball-${num}"><b>${num}</b></span>`;
+}
+
+function updateShotInfo(scene: Scene, pattern: Pattern): void {
+  const index = currentShotIndex();
+  if (index === null || !scene.shot || drag) return;
+  const shot = pattern.shots[index];
+  const target = pattern.shots[index + 1];
+  el.summary.querySelector('strong')!.textContent = shotInstruction(shot, target?.ball.num);
+  el.summary.querySelector('p')!.textContent = target
+    ? shot.zoneLen === null ? `Play for the ${target.ball.num}` : `${Math.round(shot.zoneLen)}″ in window`
+    : 'Final ball';
+  el.windowKey.hidden = !scene.zone.length;
+  el.altKey.hidden = !scene.altZones.length;
+  el.landingKey.hidden = !scene.shot.landing;
+}
+
 function renderCurrent(): void {
   if (!puzzle || !activePattern) return;
   const n = activePattern.shots.length;
@@ -95,6 +123,7 @@ function renderCurrent(): void {
           : {},
   );
   el.table.innerHTML = renderScene(scene);
+  updateShotInfo(scene, activePattern);
   el.caption.textContent = statusCaption ?? '';
   el.stepLabel.textContent =
     step === 0 ? 'Place the cue ball or reveal the pattern' : step === 1 ? 'Whole pattern' : `Shot ${step - 1} of ${n}, ball ${activePattern.shots[step - 2].ball.num}`;
@@ -107,17 +136,34 @@ function updateControls(): void {
   const unavailable = !puzzle || !activePattern;
   const n = activePattern?.shots.length ?? 0;
   const playing = playState !== null;
-  const inShot = currentShotIndex() !== null;
-  el.shotSelection.hidden = unavailable || step === 0;
+  const index = currentShotIndex();
+  const inShot = index !== null;
+  el.picker.hidden = unavailable || step === 0;
+  el.picker.disabled = !!drag;
+  if (activePattern && step > 0) {
+    const ball = index === null ? null : activePattern.shots[index].ball.num;
+    el.picker.querySelector('span')!.innerHTML = ball ? ballChip(ball) : 'All';
+    el.picker.setAttribute('aria-label', ball ? `Ball ${ball}, select shot` : 'All balls, select shot');
+  }
+  // Keep the table still under the pointer when the diagram disappears.
+  el.showKey.hidden = !inShot;
+  el.showKey.style.visibility = playing || drag || playbackFinished ? 'hidden' : '';
+  el.probability.textContent = step === 1 && activePattern
+    ? `${Math.round(activePattern.score * 100)}% run-out probability` : '';
+  el.instruction.hidden = inShot && !playbackFinished;
+  el.instruction.textContent = playbackFinished ? 'Rack complete'
+    : unavailable && !generationWorker ? 'Layout unavailable'
+    : step === 1 ? 'Whole pattern' : 'Ball in hand';
   el.playbackControls.hidden = !inShot;
   el.reveal.hidden = inShot;
   el.reveal.disabled = unavailable || drag !== null;
-  el.reveal.textContent = step === 1 ? 'First shot' : 'Reveal';
+  el.reveal.querySelector('span')!.textContent = step === 1 ? 'First shot' : 'Reveal pattern';
   el.prev.disabled = !inShot || drag !== null || step <= 2;
   el.next.disabled = !inShot || drag !== null || step >= n + 1;
   el.play.disabled = !inShot || drag !== null;
-  el.play.textContent = playbackFinished ? 'Again' : playing ? '■' : '▶';
   el.play.classList.toggle('finished', playbackFinished);
+  el.play.querySelector('span')!.textContent = playbackFinished ? 'Again' : playing ? 'Stop' : 'Play shot';
+  el.play.querySelector('use')!.setAttribute('href', playing ? '#square' : '#triangle');
   const playLabel = playbackFinished ? 'Practice again' : playing ? 'Stop replay' : 'Play shot and advance';
   el.play.setAttribute('aria-label', playLabel);
   el.play.title = playLabel;
@@ -128,7 +174,14 @@ function updateControls(): void {
   el.overview.classList.toggle('selected', step === 1);
   el.overview.setAttribute('aria-pressed', String(step === 1));
   for (const button of el.balls.querySelectorAll<HTMLButtonElement>('button')) {
-    const selected = Number(button.dataset.step) === step;
+    const buttonStep = Number(button.dataset.step);
+    const selected = buttonStep === step;
+    const shot = activePattern?.shots[buttonStep - 2];
+    if (shot) {
+      const name = shotName(shot);
+      const cut = `${Math.round(shot.cutDeg)}°`;
+      button.setAttribute('aria-label', `Shot ${buttonStep - 1}, ball ${shot.ball.num}, ${name}, ${cut} cut`);
+    }
     button.classList.toggle('selected', selected);
     if (selected) button.setAttribute('aria-current', 'step');
     else button.removeAttribute('aria-current');
@@ -139,14 +192,23 @@ function updateControls(): void {
 function goToStep(target: number): void {
   if (!activePattern || drag) return;
   const focused = document.activeElement;
+  const fromPicker = el.shotSelection.matches(':popover-open');
+  if (fromPicker) el.shotSelection.hidePopover();
+  if (el.legend.matches(':popover-open')) el.legend.hidePopover();
   stopPlayback();
   playbackFinished = false;
   clearStatus();
   step = Math.max(0, Math.min(target, activePattern.shots.length + 1));
   renderCurrent();
-  if (focused instanceof HTMLElement && focused.closest('[hidden]')) {
+  if (fromPicker) {
+    (step === 0 ? el.reveal : el.picker).focus({ preventScroll: true });
+  } else if (focused instanceof HTMLElement && (focused.closest('[hidden]') || focused.matches(':disabled'))) {
     (step < 2 ? el.reveal : el.play).focus({ preventScroll: true });
   }
+}
+
+function scrollToShot(): void {
+  if (!el.shotSelection.matches(':popover-open')) return;
   const selected = el.balls.querySelector<HTMLElement>('[aria-current="step"]');
   selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -174,16 +236,19 @@ function newPuzzle(seed: number): void {
   activePattern = null;
   activeOpeningPlacement = 'solver';
   step = 0;
-  el.table.replaceChildren();
+  el.table.innerHTML = renderScene({
+    balls: [], cue: null, shot: null,
+    originZone: [], zone: [], altZones: [], ghostPaths: [],
+  });
   el.table.setAttribute('aria-busy', 'true');
   el.stepLabel.textContent = '';
   el.balls.replaceChildren();
   el.caption.textContent = 'Generating layout';
-  updateControls();
   window.location.hash = `s=${seed}&n=${ballCount}`;
   try {
     const worker = new Worker(new URL('./generator.worker.ts', import.meta.url), { type: 'module' });
     generationWorker = worker;
+    updateControls();
     worker.onmessage = ({ data }: MessageEvent<PuzzleMessage | null>) => {
       if (generationWorker !== worker) return;
       finishGeneration(data ? unpackPuzzle(data, INTERMEDIATE) : null);
@@ -207,15 +272,14 @@ function finishGeneration(result: GeneratedPuzzle | null): void {
   el.table.setAttribute('aria-busy', 'false');
   updateControls();
   if (!puzzle) {
-    el.caption.textContent = 'Could not generate a runnable layout. Try again.';
+    el.caption.textContent = 'Could not generate a playable layout. Choose New layout to try again.';
     return;
   }
   for (const [i, shot] of puzzle.pattern.shots.entries()) {
     const button = document.createElement('button');
     button.className = 'shot-link';
     button.dataset.step = String(i + 2);
-    button.setAttribute('aria-label', `Shot ${i + 1}, ball ${shot.ball.num}`);
-    button.innerHTML = `<span class="ball-chip ball-${shot.ball.num}">${shot.ball.num}</span>`;
+    button.innerHTML = ballChip(shot.ball.num);
     button.addEventListener('click', () => goToStep(i + 2));
     el.balls.append(button);
   }
@@ -493,6 +557,7 @@ el.table.addEventListener('pointercancel', (e) => {
   renderCurrent();
 });
 
+el.shotSelection.addEventListener('toggle', scrollToShot);
 el.newLayout.addEventListener('click', () => {
   newPuzzle(Math.floor(Math.random() * 1e9));
 });
