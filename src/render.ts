@@ -1,8 +1,9 @@
-// Pure SVG renderer: a Diamond Pro-Am style table with training overlays.
-// Corner mouth width is shared with the solver's aiming targets.
-
+// Pure SVG renderer shared by the trainer and snapshot tool.
 import { Vec } from './geometry';
 import { TABLE_W, TABLE_H, BALL_R, CORNER_MOUTH, Ball } from './table';
+
+const routeColor = '#ffb585';
+const windowColor = '#d0bdff';
 
 const S = 9; // px per inch
 const RAIL = 7; // rail width, inches
@@ -26,7 +27,7 @@ export interface Scene {
   /** Zones via other open pockets: a fainter, second-choice expansion. */
   altZones: Vec[][];
   shot: SceneShot | null;
-  /** Faint preview paths (overview step). */
+  /** Cue routes (overview step). */
   ghostPaths: Vec[][];
   cue: Vec | null;
   cueDraggable?: boolean;
@@ -71,12 +72,11 @@ function ballColor(num: number): { fill: string; stripe: boolean } {
   return { fill: colors[num] ?? '#888', stripe: num === 9 };
 }
 
-function drawBall(b: Ball, faded = false): string {
+function drawBall(b: Ball): string {
   const { fill, stripe } = ballColor(b.num);
   const r = BALL_R * S;
   const cx = X(b.pos.x);
   const cy = Y(b.pos.y);
-  const op = faded ? 0.25 : 1;
   let body: string;
   if (stripe) {
     const id = `clip${b.num}-${cx}-${cy}`;
@@ -88,29 +88,40 @@ function drawBall(b: Ball, faded = false): string {
     body = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}"/>`;
   }
   return (
-    `<g opacity="${op}">` +
-    `<ellipse cx="${cx}" cy="${Number(cy) + r * 0.28}" rx="${r * 1.04}" ry="${r * 0.95}" fill="#061a2455"/>` +
+    `<g>` +
+    `<ellipse cx="${cx}" cy="${Number(cy) + r * 0.28}" rx="${r * 1.04}" ry="${r * 0.95}" fill="#00081366"/>` +
     body +
     `<circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#ballLight)"/>` +
-    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(0,0,0,0.45)" stroke-width="0.8"/>` +
-    `<circle cx="${cx}" cy="${cy}" r="${r * 0.52}" fill="#fdfdf6"/>` +
-    `<text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" font-size="${r * 0.78}" font-family="Arial, sans-serif" font-weight="bold" fill="#222">${b.num}</text>` +
+    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#fff" stroke-opacity="0.32" stroke-width="1"/>` +
+    `<circle cx="${cx}" cy="${cy}" class="number-disc" r="${r * 0.63}" fill="#fdfdf6"/>` +
+    `<text class="ball-number" x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" font-size="${r * 1.05}" font-family="Arial, sans-serif" font-weight="900" fill="#222">${b.num}</text>` +
     `</g>`
   );
 }
 
-function drawCueBall(p: Vec, dashed = false, draggable = false): string {
-  const r = BALL_R * S;
-  const stroke = dashed
-    ? `stroke="#fdfdf6" stroke-width="1.4" stroke-dasharray="3 3" fill="rgba(253,253,246,0.25)"`
-    : `stroke="#9a9a8e" stroke-width="0.9" fill="#fdfdf6"`;
-  const dragAttrs = draggable ? ` class="cue-ball-draggable" data-role="cue-ball"` : '';
-  return `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="${r}"${dragAttrs} ${stroke}/>`;
+function drawCueBall(p: Vec, draggable: boolean): string {
+  const attrs = draggable ? ' class="cue-ball-draggable" data-role="cue-ball"' : '';
+  return `<g transform="translate(${pt(p)})"${attrs}>` +
+    `<circle cy="2.5" r="${BALL_R * S}" fill="#0008"/>` +
+    `<circle r="${BALL_R * S}" fill="url(#cueLight)" stroke="#fff9" stroke-width="0.8"/></g>`;
+}
+
+function tableDefs(): string {
+  return `
+    <linearGradient id="railFinish" x2="0" y2="1">
+      <stop stop-color="#2c3242"/><stop offset=".45" stop-color="#131621"/><stop offset="1" stop-color="#2c3242"/>
+    </linearGradient>
+    <linearGradient id="pocketLiner" x2="0" y2="1"><stop stop-color="#29282a"/><stop offset="1" stop-color="#0b0c0e"/></linearGradient>
+    <linearGradient id="cushion" x2="0" y2="1">
+      <stop stop-color="#366ca9"/><stop offset="1" stop-color="#12274a"/>
+    </linearGradient>
+    <radialGradient id="cloth" r="68%"><stop stop-color="#20538a"/><stop offset="1" stop-color="#173d70"/></radialGradient>
+    <linearGradient id="endCushion" href="#cushion" x2="1" y2="0"/>`;
 }
 
 /** Draw in inches, with six separate cushions and recessed pocket wells.
  * Physical mouth widths are separate from solver acceptance widths.
- * ponytail: approximate jaws and shelves. Use measured profiles for exact replication.
+ * Jaws and shelves are approximate. Use measured profiles for exact replication.
  */
 function tableBase(): string {
   const sideMouth = 5;
@@ -119,14 +130,17 @@ function tableBase(): string {
   const cornerBack = cornerEnd - cushionDepth / Math.tan(38 * Math.PI / 180);
   const sideEnd = TABLE_W / 2 - sideMouth / 2;
   const sideBack = sideEnd + cushionDepth * Math.tan(14 * Math.PI / 180);
-  const longCushion = `${cornerEnd},0 ${sideEnd},0 ${sideBack},-2 ${cornerBack},-2`;
-  const shortCushion = `0,${cornerEnd} 0,${TABLE_H - cornerEnd} -2,${TABLE_H - cornerBack} -2,${cornerBack}`;
-  const mouthCenter = cornerEnd / 2;
-  const diagonal = 1 / Math.SQRT2;
+  // Ease the back of each facing into the rail. The straight part still
+  // starts at the physical mouth and follows the original jaw angle.
+  const shoulder = (cornerBack + cornerEnd) / 2;
+  const longCushion = `M${cornerEnd},0 H${sideEnd} L${sideBack},-2 H${shoulder} Q${cornerBack},-2 ${shoulder},-1 Z`;
+  const shortCushion = `M0,${cornerEnd} V${TABLE_H - cornerEnd} L-1,${TABLE_H - shoulder}
+    Q-2,${TABLE_H - cornerBack} -2,${TABLE_H - shoulder} V${shoulder} Q-2,${cornerBack} -1,${shoulder} Z`;
   let s = `<g transform="translate(${RAIL * S} ${RAIL * S}) scale(${S})">`;
-  s += `<rect x="-7" y="-7" width="${TABLE_W + 14}" height="${TABLE_H + 14}" rx="4" fill="url(#railFinish)" stroke="#435058" stroke-width="0.2"/>`;
-  s += `<rect x="-6.5" y="-6.5" width="${TABLE_W + 13}" height="${TABLE_H + 13}" rx="3.6" fill="none" stroke="#080d10" stroke-width="0.3"/>`;
+  s += `<rect x="-7" y="-7" width="${TABLE_W + 14}" height="${TABLE_H + 14}" rx="4" fill="url(#railFinish)" stroke="#566079" stroke-width="0.2"/>`;
+  s += `<rect x="-6.5" y="-6.5" width="${TABLE_W + 13}" height="${TABLE_H + 13}" rx="3.6" fill="none" stroke="#131621" stroke-width="0.3"/>`;
   s += `<rect x="-2" y="-2" width="${TABLE_W + 4}" height="${TABLE_H + 4}" fill="url(#cloth)"/>`;
+  s += `<path d="M25 0V50" stroke="#fff" stroke-width=".1" opacity=".18"/>`;
 
   // Flush U-shaped liners and rounded wells, based on the reference photographs:
   // https://dlbilliards.com/cdn/shop/products/black_pockets.jpg?v=1616529623
@@ -137,32 +151,28 @@ function tableBase(): string {
     const shelf = sideMouth / 2 - (sideBack - sideEnd) * 0.1;
     s += `<g transform="translate(${TABLE_W / 2} ${y}) scale(1 ${y ? -1 : 1})">`;
     s += `<path d="M -3.2,-1.8 L -3.2,-3.2 Q -3.2,-5.9 0,-5.9 Q 3.2,-5.9 3.2,-3.2 L 3.2,-1.8 Z" fill="url(#pocketLiner)" stroke="#41494d" stroke-width="0.12"/>`;
-    s += `<path d="M -${shelf},-0.2 L -${throat},-2 L -${throat},-3.2 Q -${throat},-4.7 0,-4.7 Q ${throat},-4.7 ${throat},-3.2 L ${throat},-2 L ${shelf},-0.2 Z" fill="#030608" stroke="#111719" stroke-width="0.12"/>`;
+    s += `<path d="M -${shelf},-0.2 L -${throat},-2 L -${throat},-3.2 Q -${throat},-4.7 0,-4.7 Q ${throat},-4.7 ${throat},-3.2 L ${throat},-2 L ${shelf},-0.2 Z" fill="#030608"/>`;
     s += `</g>`;
   }
 
-  // Mirror one pair of long cushions and one corner well into each quadrant.
+  // Mirror one long cushion and one corner well into each quadrant.
   for (const x of [0, TABLE_W]) {
     for (const y of [0, TABLE_H]) {
       s += `<g transform="translate(${x} ${y}) scale(${x ? -1 : 1} ${y ? -1 : 1})">`;
-      // In this frame, x spans the mouth and +y runs into the pocket.
-      s += `<g transform="matrix(${diagonal} ${-diagonal} ${-diagonal} ${-diagonal} ${mouthCenter} ${mouthCenter})">`;
-      s += `<path d="M -3.25,2.6 L -3.25,4.2 Q -3.25,7 0,7 Q 3.25,7 3.25,4.2 L 3.25,2.6 Z" fill="url(#pocketLiner)" stroke="#41494d" stroke-width="0.12"/>`;
-      s += `<path d="M -2.15,1.5 Q 0,2.1 2.15,1.5 L 2.15,4.2 Q 2.15,5.9 0,5.9 Q -2.15,5.9 -2.15,4.2 Z" fill="#030608" stroke="#111719" stroke-width="0.12"/>`;
-      s += `</g>`;
-      s += `<polygon points="${longCushion}" fill="url(#cushion)" stroke="#1e5b72" stroke-width="0.12" stroke-linejoin="round"/>`;
-      s += `<path d="M ${cornerEnd},0 H ${sideEnd}" fill="none" stroke="#75bbce" stroke-opacity="0.55" stroke-width="0.12"/>`;
+      // Return the rim to the back edges of both cushions, beneath the cloth.
+      s += `<path d="M2,-2 A3.45,3.45 0 1 0 -2,2 Z" fill="url(#pocketLiner)" stroke="#41494d" stroke-width=".12"/>`;
+      s += `<circle cx="-1" cy="-1" r="2.45" fill="#030608"/>`;
+      s += `<path d="${longCushion}" fill="url(#cushion)" stroke="#12274a" stroke-width="0.12" stroke-linejoin="round"/>`;
       s += `</g>`;
     }
   }
   for (const x of [0, TABLE_W]) {
     s += `<g transform="translate(${x} 0) scale(${x ? -1 : 1} 1)">`;
-    s += `<polygon points="${shortCushion}" fill="#26758e" stroke="#1e5b72" stroke-width="0.12" stroke-linejoin="round"/>`;
-    s += `<path d="M 0,${cornerEnd} V ${TABLE_H - cornerEnd}" stroke="#75bbce" stroke-opacity="0.55" stroke-width="0.12"/>`;
+    s += `<path d="${shortCushion}" fill="url(#endCushion)" stroke="#12274a" stroke-width="0.12" stroke-linejoin="round"/>`;
     s += `</g>`;
   }
   const diamond = (x: number, y: number, rotation = 0) =>
-    `<path transform="translate(${x} ${y}) rotate(${rotation})" d="M 0,-0.5 L 0.3,0 0,0.5 -0.3,0 Z" fill="#c4c8bd"/>`;
+    `<path transform="translate(${x} ${y}) rotate(${rotation})" d="M 0,-0.5 L 0.3,0 0,0.5 -0.3,0 Z" fill="#d3ddff"/>`;
   for (let i = 1; i < 8; i++) {
     if (i === 4) continue;
     s += diamond(TABLE_W * i / 8, -4.4);
@@ -176,65 +186,80 @@ function tableBase(): string {
   return s + `</g>`;
 }
 
+function guideDefs(): string {
+  return `
+    <marker id="arrowPot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10 2 5Z" fill="#fffbed"/>
+    </marker>`;
+}
+
+// Point along long segments instead of covering the landing marker with an arrow.
+function route(points: Vec[]): string {
+  let s = polyline(points, 'stroke="#061315" stroke-opacity=".65" stroke-width="6" stroke-linejoin="round"');
+  s += polyline(points, `stroke="currentColor" stroke-width="4.5" stroke-linejoin="round"`);
+  for (let i = 1; i < points.length; i++) {
+    const a = tableToSvgPoint(points[i - 1]);
+    const b = tableToSvgPoint(points[i]);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    if (Math.hypot(dx, dy) < 48) continue;
+    const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+    const arrow = '<path d="M-8-7 9 0-8 7-5 0Z" fill="currentColor"/>';
+    s += `<g transform="translate(${a.x + dx / 2} ${a.y + dy / 2}) rotate(${angle})">${arrow}</g>`;
+  }
+  return s;
+}
+
+function landing(p: Vec): string {
+  return `<g transform="translate(${pt(p)})">
+    <circle r="${BALL_R * S}" fill="#0c161e" fill-opacity=".85" stroke="currentColor" stroke-width="2.6"
+      stroke-dasharray="5.3 2.65"/>
+    <circle r="3" fill="currentColor"/></g>`;
+}
+
 export function renderScene(scene: Scene): string {
   const w = (TABLE_W + 2 * RAIL) * S;
   const h = (TABLE_H + 2 * RAIL) * S;
-  const defs =
-    `<linearGradient id="pocketLiner" x2="0" y2="1"><stop stop-color="#272f33"/><stop offset="1" stop-color="#171e22"/></linearGradient>` +
-    `<linearGradient id="railFinish" x2="0" y2="1"><stop stop-color="#303b41"/><stop offset="1" stop-color="#171f24"/></linearGradient>` +
-    `<radialGradient id="cloth"><stop stop-color="#338daa"/><stop offset="1" stop-color="#2b809b"/></radialGradient>` +
-    `<linearGradient id="cushion" x2="0" y2="1"><stop stop-color="#328ca5"/><stop offset="1" stop-color="#226980"/></linearGradient>` +
-    `<radialGradient id="ballLight" cx="32%" cy="25%" r="75%"><stop stop-color="white" stop-opacity="0.45"/><stop offset="0.4" stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="black" stop-opacity="0.25"/></radialGradient>` +
-    `<marker id="arrowRoute" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ffad86"/></marker>` +
-    `<marker id="arrowPot" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#fff8e8"/></marker>`;
+  const defs = tableDefs() + guideDefs() + `
+    <radialGradient id="ballLight" cx="32%" cy="25%" r="75%">
+      <stop stop-color="white" stop-opacity=".65"/><stop offset=".35" stop-color="white" stop-opacity="0"/>
+      <stop offset=".75" stop-color="black" stop-opacity=".12"/><stop offset="1" stop-color="black" stop-opacity=".52"/>
+    </radialGradient>
+    <radialGradient id="cueLight" cx="32%" cy="25%" r="75%">
+      <stop stop-color="white"/><stop offset=".5" stop-color="#fffef5"/><stop offset="1" stop-color="#b5b7af"/>
+    </radialGradient>`;
   let body = tableBase();
+  function windows(polygons: Vec[][], attrs: string) {
+    for (const poly of polygons) {
+      if (poly.length >= 3) body += `<polygon points="${poly.map(pt).join(' ')}" ${attrs}/>`;
+    }
+  }
 
   if (scene.originZoneHighlighted) {
-    const originAttrs =
-      `fill="rgba(253,253,246,0.22)" stroke="rgba(253,253,246,0.85)" stroke-width="2.4" stroke-dasharray="6 4"`;
-    for (const oz of scene.originZone) {
-      if (oz.length >= 3) {
-        body += `<polygon points="${oz.map(pt).join(' ')}" ${originAttrs}/>`;
-      }
-    }
+    windows(scene.originZone, 'fill="#ffffff24" stroke="white" stroke-width="2.5" stroke-dasharray="9 5"');
   }
+  windows(scene.altZones, 'fill="#e1e9fa12" stroke="#d4ddeb" stroke-width="1.8" stroke-dasharray="4 5"');
+  windows(scene.zone, `fill="${windowColor}" fill-opacity="0.34"
+    stroke="${windowColor}" stroke-width="2.2" stroke-linejoin="round"`);
 
-  for (const az of scene.altZones) {
-    if (az.length >= 3) {
-      body += `<polygon points="${az.map(pt).join(' ')}" fill="rgba(190,190,178,0.22)" stroke="#a8c9d2" stroke-width="1.2" stroke-dasharray="4 4"/>`;
-    }
-  }
-  for (const z of scene.zone) {
-    if (z.length >= 3) {
-      body += `<polygon points="${z.map(pt).join(' ')}" fill="rgba(255,216,77,0.22)" stroke="#f0d578" stroke-width="1.5" stroke-dasharray="6 4"/>`;
-    }
-  }
-
+  body += `<g color="${routeColor}">`;
   for (const gp of scene.ghostPaths) {
-    if (gp.length >= 2) body += polyline(gp, `stroke="rgba(253,253,246,0.6)" stroke-width="2.2" stroke-dasharray="7 5"`);
+    if (gp.length >= 2) body += route(gp);
   }
 
   const shot = scene.shot;
   if (shot) {
-    // object ball -> pocket
-    body += line(shot.ballPos, shot.pocketTarget, `stroke="#fff8e8" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrowPot)"`);
-    // cue -> ghost
-    body += line(shot.cuePos, shot.ghost, `stroke="rgba(253,253,246,0.85)" stroke-width="2"`);
-    if (shot.path && shot.path.length >= 2) {
-      body += polyline(shot.path, `stroke="#ffad86" stroke-width="2.6" marker-end="url(#arrowRoute)"`);
-    }
-    if (shot.landing) body += drawCueBall(shot.landing, true);
+    body += line(shot.ballPos, shot.pocketTarget, 'stroke="#fffbed" stroke-width="2.6" stroke-dasharray="7 5" marker-end="url(#arrowPot)"');
+    body += line(shot.cuePos, shot.ghost, 'stroke="#fffbed" stroke-width="2.5"');
+    if (shot.path && shot.path.length >= 2) body += route(shot.path);
+    if (shot.landing) body += landing(shot.landing);
   }
-
+  body += '</g>';
   for (const b of scene.balls) body += drawBall(b);
-  if (scene.cue) body += drawCueBall(scene.cue, false, scene.cueDraggable ?? false);
+  if (scene.cue) body += drawCueBall(scene.cue, scene.cueDraggable ?? false);
 
   return (
     `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Top-down nine-ball pool table"><title>Nine-ball practice table</title>` +
-    `<defs>` +
-    defs +
-    `</defs>` +
-    body +
-    `</svg>`
+    `<defs>${defs}</defs>${body}</svg>`
   );
 }
