@@ -1,0 +1,57 @@
+// From the repo root, with the offline reference environment activated:
+// npx vite-node scripts/benchmark-physics.ts
+import { execFileSync } from 'node:child_process';
+import { type TraceResult } from '../src/shots';
+import { dist, type Vec } from '../src/geometry';
+import { angleDelta, banks, consequence, measured, pockets, rebounds, shots,
+  type Reference } from './physics-cases';
+
+const routes = shots();
+const paths = banks();
+const approaches = pockets();
+const inputs = [...routes, ...paths, ...approaches, ...measured].map(c => c.impact);
+const results: Reference[] = JSON.parse(execFileSync('python', ['scripts/pooltool_reference.py'], {
+  input: JSON.stringify(inputs), encoding: 'utf8',
+}));
+if (results.length !== inputs.length) throw new Error('Incomplete pooltool results');
+
+function position(p: Vec) {
+  return '(' + p.x.toFixed(2) + ', ' + p.y.toFixed(2) + ')';
+}
+
+function rest(a: { trace: TraceResult }, ref: Reference) {
+  return ref.pots.cue || a.trace.outcome !== 'ok' ? '-' : dist(a.trace.end, ref.end).toFixed(1);
+}
+
+function rails({ sequence, actual, angles }: ReturnType<typeof rebounds>) {
+  return `${sequence || '-'}/${actual || '-'} ${angles.map(a => a.toFixed(1)).join(',')}`;
+}
+
+console.log('Solver minus pooltool. Speeds in m/s, angles in degrees, rest error in inches.');
+console.log('Shot | spin | impact | departure | separation speed delta | rails and rebound deltas | rest | 8 | consequence');
+for (const c of routes) {
+  const ref = results.shift()!;
+  const departure = ref.departure!;
+  console.log([c.name, c.impact.spin, c.impact.speed.toFixed(3), angleDelta(c.tangent, departure).toFixed(1),
+    (c.separation - departure.speed).toFixed(3), rails(rebounds(c.trace, ref)), rest(c, ref),
+    c.pocket + '/' + (ref.pots.eight ?? 'miss'), consequence(c, ref)].join(' | '));
+  if (c.plan && !ref.pots.cue) {
+    console.log(`  planned ${position(c.trace.end)}, pooltool ${position(ref.end)}`);
+  }
+}
+console.log('\nRolling cue | spin | speed | rails and rebound deltas | rest');
+for (const c of paths) {
+  const ref = results.shift()!;
+  console.log(['two rails', c.impact.spin, c.impact.speed.toFixed(3), rails(rebounds(c.trace, ref)), rest(c, ref)].join(' | '));
+}
+console.log('\nSide offset (in) | speed | solver | pooltool | rest');
+for (const c of approaches) {
+  const ref = results.shift()!;
+  console.log([c.offset, c.impact.speed.toFixed(3), c.trace.outcome, ref.pots.cue ?? 'no pot', rest(c, ref)].join(' | '));
+}
+console.log('\nMeasured normal rebound (snooker) | observed | solver delta | pooltool delta');
+for (const c of measured) {
+  const speed = results.shift()!.contacts[0].outgoing.speed;
+  console.log([c.impact.speed, c.observed, c.predicted - c.observed, speed - c.observed]
+    .map(x => x.toFixed(2)).join(' | '));
+}
