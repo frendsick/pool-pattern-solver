@@ -13,6 +13,10 @@ export interface Stroke {
   speed: number;
   /** Vertical tip offset in ball radii. Positive is above center. */
   height: number;
+  /** Required cue elevation above horizontal in radians, if above the usual angle. */
+  elevation?: number;
+  /** Aim correction from the line to the ghost in radians. Positive is left. */
+  aimAdjustment?: number;
 }
 
 export const rollingSpeed = (energy: number) => Math.sqrt(energy * SPEED_SQUARED_PER_INCH);
@@ -59,11 +63,14 @@ export function contactAt({ speed, height }: Stroke, distance: number) {
 }
 
 /** Lowest impact energy that can retain the requested spin within the tip limit. */
-export function minimumContactHit(distance: number, roll: number, sidespin: number): number {
-  if (roll === 1) return 0;
+export function minimumContactHit(
+  distance: number, roll: number, sidespin: number, minHeight = -TIP_LIMIT,
+): number {
+  const limit = heightLimit(sidespin);
+  if (roll === 1) return minHeight <= Math.min(1 / SPIN_GAIN, limit) ? 0 : Infinity;
   // At the lowest available tip position, v/u is the smallest impact to
   // launch speed ratio that can deliver this roll while still sliding.
-  const ratio = (1 - heightLimit(sidespin)) / (1 + roll / SPIN_GAIN);
+  const ratio = (1 + Math.max(-limit, minHeight)) / (1 + roll / SPIN_GAIN);
   if (ratio >= 1) return Infinity;
   return distance / SLIDE_ROLL_RATIO * ratio ** 2 / (1 - ratio ** 2);
 }

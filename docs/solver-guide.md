@@ -93,7 +93,7 @@ to the mirror angle missed that difference.
 
 The planar model assumes rolling arrival at a cushion. For an early rail
 during a slide it uses the local direction and remaining roll-out energy.
-It omits squirt, swerve and systematic object-ball throw. See the
+The approach includes an aim correction for squirt and swerve. See the
 [reference comparisons](./physics-benchmark.md) for limits on accuracy.
 
 A scratch requires clearing the jaws and reaching the drop. The cue ball
@@ -118,8 +118,8 @@ These fields define the assumed player and affect pot probabilities, route
 reliability, landing spread, and zone feasibility:
 
 - `aimSigma`: base cue-aim direction error.
-- `throwSigma`: object-ball direction noise at contact, independent of
-  cue-ball distance.
+- `throwSigma` sets residual object-ball direction noise after the
+  systematic throw correction. It is independent of cue-ball distance.
 - `maxCut`: hard maximum makeable cut.
 - `comfortCut`: cut threshold after which long cue-to-object distances are
   rejected.
@@ -133,6 +133,10 @@ reliability, landing spread, and zone feasibility:
 - `speedSigmaFloor`: minimum landing-distance uncertainty by shot type.
 - `dirSigma`: shot-type departure-direction uncertainty.
 - `railDirSigma`: added direction uncertainty per rail.
+- `overBallReliability` estimates the chance of a steady bridge when the
+  cue ball nearly touches a ball directly behind the stroke.
+- `elevatedReliability` estimates clean delivery at the greatest playable
+  cue elevation. The extra cost grows with the angle.
 - `sidespinReliability`: clean execution reliability for moderate sidespin at
   the reference distance. The cost scales with tip offset.
 - `sidespinReferenceDistance`: cue-to-contact distance at which the full
@@ -169,7 +173,9 @@ small openings between blockers. Tip offsets stay within the practical
 limit and launch speed saturates at the player's ceiling.
 
 Each sample checks the approach, finds the actual contact point and
-calculates the speed and spin there. `potWithThrow` integrates the remaining
+recalculates throw from the cut, speed and spin there. On a sidespin or elevated stroke,
+the cue keeps its planned aim correction. Speed and tip errors change
+the deflection and can change both the pot and the leave. `potWithThrow` integrates the remaining
 object-ball direction noise over the visible part of the mouth. The
 object ball must reach the pocket. `traceContact` in [src/shots.ts](../src/shots.ts)
 uses the actual roll, including any lost backspin, for that sample's
@@ -198,8 +204,8 @@ inline separately:
   lets the trace start at the rolling segment. If the slide can reach an
   obstacle or cushion, the trace starts at the ghost. After a cushion,
   `walkExit` adjusts the power step for energy loss. A blocked sample can
-  split an interval even when a firmer stroke clears the obstacle. At a
-  given power, a collision before the first rail rules out all spin settings.
+  split an interval even when a firmer stroke clears the obstacle. Different
+  spin settings can change contact before the first rail.
 
 ### Table And Pocket Geometry
 
@@ -242,6 +248,26 @@ The model omits repeated jaw contacts and can miss balls that rattle in.
 
 ### Shot Physics
 
+[src/throw.ts](../src/throw.ts) separates the intended pot line
+(`ShotGeometry.aim`) from the line of centers at contact (`normal`).
+
+- `throwAngle` uses [Alciatore's contact model and friction fit](https://drdavepoolinfo.com/technical_proofs/new/TP_A-14.pdf#page=5).
+  Cut and sidespin can add or cancel horizontal slip. Draw and follow
+  contribute vertical slip. The friction estimate depends on total slip
+  speed and assumes equal solid balls. It has no table-specific calibration.
+- `exitGeometry` estimates throw at the softest playable pace to scan a
+  common landing line for each action and spin. This shortcut can miss a
+  narrow opening that only a different speed clears. `tracePot` solves the
+  aim again at the actual power of each shortlisted Route and finish.
+  Each trial moves the ghost, recomputes the cut and traces the cue ball
+  from that contact. The carom still assumes ideal separation.
+- `potGeometry` uses the selected action, sidespin and impact energy
+  (`ZoneContext.potStroke`) to calculate the next pot across the resolved
+  Position Window. A longer approach may need a firmer hit to keep that
+  spin. The window recalculates throw at the higher speed and excludes
+  positions beyond the stroke limit. The onward gate compares all exits.
+  The diagram and playback use the selected ghost and the original pot line.
+
 [src/stroke.ts](../src/stroke.ts) owns the approach to contact.
 
 - `contactAt` advances the launch speed and vertical spin through sliding
@@ -258,6 +284,31 @@ The model omits repeated jaw contacts and can miss balls that rattle in.
   `strokeForRoute` on the exact trace before a candidate enters the beam
   or wins final-ball selection. `PlannedShot.stroke` carries the launch
   speed and tip height. Playback timing remains kinematic.
+
+[src/clearance.ts](../src/clearance.ts) checks cue delivery.
+
+- `cueClearance` measures the shaft behind the cue ball. `SHAFT_RADIUS`
+  and the cushion nose height set the clearance over the rail. A ball
+  under the shaft can require a higher tip. `BRIDGE_GAP` sets the room
+  for a normal bridge and `OVER_BALL_POWER` limits launch energy when
+  the balls nearly touch. The limits ease as the gap widens.
+- `USUAL_ELEVATION` and `MAX_ELEVATION` bound the cue angle. Route search
+  and onward control use the reachable tip range. A firmer stroke can
+  retain stun from a higher tip. `aimStroke` rechecks the shaft along the
+  corrected aim before accepting a stroke. `PlannedShot.stroke` carries
+  the required extra setup for the instructions. For an execution error
+  the model allows the player to raise the shaft to clear a lower tip.
+  It updates the difficulty and swerve while keeping the original aim.
+  The resolved Position Window also checks that the adjusted stroke
+  clears the rail and nearby balls.
+- `approachDeflection` combines launch squirt (`SQUIRT`) with swerve while
+  the cue ball slides. The signs and trends follow Dr. Dave's notes on
+  [cue elevation](https://drdavepoolinfo.com/faq/cue/elevation/) and
+  [sidespin](https://drdavepoolinfo.com/faq/sidespin/aim/effects/).
+  The shaft dimensions, player limits and squirt angle are estimates.
+  The approach uses the chord to contact, with the same planar launch
+  speeds as before. A close blocker along the curve or an airborne
+  collision would require a more detailed model.
 
 [src/cushion.ts](../src/cushion.ts) owns the rebound calculation.
 
@@ -322,6 +373,12 @@ shot and what window is drawn:
 
 - `RAIL_MARGIN` and `RAIL_AWAY_GATE`: rail-band comfort and exclusion rules.
 - `BALL_MARGIN_HARD` and `BALL_MARGIN`: clearance from the next object ball.
+  Other balls reduce bridge comfort only behind the cue along the shot
+  line. This affects Ball in Hand seeds, Position Windows and sampled
+  leaves. Positions with a restricted tip range or obstructed bridge
+  bypass the usual cut and distance bins in onward control. Full search
+  also checks whether sidespin could put the shaft over a nearby ball
+  even when the center line is clear.
 - `proximity` with `POSITION_HALF`, `POSITION_DIAG`, and `POSITION_FLOOR`: a
   closeness preference on the cue-to-object distance of the shot being valued.
   Flat (full value) inside half the long rail, then falls progressively to
@@ -359,7 +416,9 @@ shot and what window is drawn:
   mishit lines, not leaves. The opening spares a `LANDING_KEEP`-inch disk around the
   route's landing. Only the one lobe holding the landing (else the largest) is
   drawn, so a ball cutting clean across shows just the played side, and stray
-  islands fall away.
+  islands fall away. If the selected stroke places the landing between
+  samples at the window threshold, `buildWindows` keeps the playable
+  corners of that fan cell. Each edge must still clear the obstacles.
 - `cachedOnwardControl`: memoization quantization for onward-control values.
   Full search groups nearby cuts and approach distances to limit the cost
   of tracing each power. This can smooth narrow differences in the gate.
@@ -430,7 +489,12 @@ and position expectation:
   Both use `SCREEN_WALK_STEP` for coarse landing proposals and skip the
   window peak scan. Full search keeps the exact curved-route samples.
   The scan stops at the travel limit or the maximum achievable stroke.
-  Selected landings use `traceShot`. Each execution sample uses `traceContact`. Screening scores are ordering hints, never accepted puzzle scores.
+  `scoreSamples` skips onward control for blocked strokes, excluded rail
+  positions and samples that cannot reach `ZONE_FLOOR` even with perfect
+  control. Each skipped sample still breaks the interval. This can change
+  which sample first supplies the estimate for a nearby cut and distance.
+  Selected landings use `tracePot`. Each execution sample uses `traceContact`.
+  Screening scores only determine which Layouts get a full search.
 - `ZONE_VMIN`: minimum effective value while identifying usable path runs.
 - `SIMPLE_ROUTE_MAX_TRAVEL`: maximum no-rail stop/stun/low/draw travel that
   can count as the simple baseline when pricing redundant long rail-follow.

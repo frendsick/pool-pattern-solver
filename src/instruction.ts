@@ -29,9 +29,24 @@ export function shotName(shot: Stroke): string {
   return spin ? `${name} with ${spin}` : name;
 }
 
+export function cueSetup({ elevation, aimAdjustment }: PlannedShot['stroke']): string {
+  const setup: string[] = [];
+  if (elevation) {
+    // Round up so the suggested angle still clears the obstruction.
+    setup.push(`Elevate the cue to ${Math.ceil(elevation * 180 / Math.PI - 1e-9)}°.`);
+  }
+  if (aimAdjustment) {
+    const degrees = Math.round(Math.abs(aimAdjustment) * 1800 / Math.PI) / 10;
+    const side = aimAdjustment > 0 ? 'left' : 'right';
+    if (degrees) setup.push(`Aim the cue about ${degrees}° ${side} of the line to contact.`);
+  }
+  return setup.join(' ');
+}
+
 export function shotInstruction(shot: FocusShot, nextBall: number | undefined): string {
-  // Stop routes carry a small travel allowance for scratch risk only.
-  if (shot.type === 'stop') return 'Hit straight on. Stop the cue ball at contact.';
+  const setup = cueSetup(shot.stroke);
+  const prefix = setup ? setup + '\n' : '';
+  if (shot.type === 'stop') return prefix + 'Hit straight on. Stop the cue ball at contact.';
 
   // The cut is relative to the incoming cue, so it stays correct in portrait.
   const turn = cross(sub(shot.ghost, shot.cuePos), sub(shot.ball.pos, shot.ghost));
@@ -43,6 +58,6 @@ export function shotInstruction(shot: FocusShot, nextBall: number | undefined): 
   const spin = spinName(shot.sidespin);
   const rails = shot.rails === 1 ? ' off one rail' : shot.rails ? ` off ${shot.rails} rails` : '';
   const target = nextBall ? ` for the ${nextBall}` : '';
-  return `${aim} with ${stroke}${spin ? ` and ${spin}` : ''}.\n` +
+  return `${prefix}${aim} with ${stroke}${spin ? ` and ${spin}` : ''}.\n` +
     `Send the cue ball ${Math.round(shot.travel)}″${rails}${target}.`;
 }

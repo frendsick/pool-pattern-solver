@@ -3,15 +3,19 @@
 // on toward the following ball's zone. The solver uses the continuous value
 // `zoneValue` (0 when infeasible); the polygon builder is for rendering only.
 
+import { cueClearance, launchLimit, mayBridgeOverBall } from './clearance';
+import { SPIN_GAIN, TIP_LIMIT } from './stroke';
 import { Vec, add, sub, scale, norm, rotate, dist, cross, segmentClearsCircle } from './geometry';
 import { BALL_R, CUE_OBSTACLE_CLEARANCE, TABLE_W, TABLE_H, MIN_X, MAX_X, MIN_Y, MAX_Y, Pocket, onTable } from './table';
 import {
   ShotGeometry,
   ShotType,
   Sidespin,
+  SLIDING_DISTANCE_SHARE,
   MOVING_SHOTS,
   SIDESPINS,
   shotGeometry,
+  minimumHit,
   minCueTravel,
   isStraight,
   tracePath,
@@ -19,6 +23,7 @@ import {
   cuePathClear,
   ballPathToPocketClear,
 } from './shots';
+import { exitGeometry, potGeometry, type PotStroke } from './throw';
 import {
   SkillProfile,
   ExitStep,
@@ -56,6 +61,8 @@ export interface ZoneContext {
   mode: SearchMode;
   ball: Vec;
   pocket: Pocket;
+  /** Resolved windows use the selected stroke for the next pot. */
+  potStroke?: PotStroke;
   /** Other balls on the table at the moment of that shot. */
   obstacles: Vec[];
   /** Precomputed: object ball -> pocket line is clear. */
@@ -147,12 +154,6 @@ function ballComfort(d: number): number {
   if (d < BALL_MARGIN_HARD) return 0;
   if (d >= BALL_MARGIN) return 1;
   return 0.3 + (0.7 * (d - BALL_MARGIN_HARD)) / (BALL_MARGIN - BALL_MARGIN_HARD);
-}
-
-/** Milder version for other balls: bridging next to one is awkward. */
-function obstacleComfort(d: number): number {
-  if (d >= 6) return 1;
-  return 0.5 + (0.5 * (d - 2 * BALL_R)) / (6 - 2 * BALL_R);
 }
 
 /**
@@ -260,49 +261,60 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile, rec
       const tr = tracePath(g.ghost, scale(g.aim, Math.sign(drift)), Math.abs(drift), z.obstacles);
       v += DIST_WEIGHTS[i] * (tr.outcome === 'ok' ? bestNextValue(tr.end, z, skill) : 0);
     }
-    best = sat(v) * routeEase(g, 'stop', 0, 0, 0, null, skill);
+    best = sat(v) * routeEase(g, 'stop', 0, 0, 0, null, skill, 0, z.obstacles);
   }
+  // The cue cannot reach any contact point sooner than a square hit.
+  const shortest = dist(g.cue, g.ball) - 2 * BALL_R;
   for (const type of MOVING_SHOTS) {
-    const locus = caromLocus(g, type);
-    if (!locus) continue;
-    const minTravel = minCueTravel(g, type);
-    // cap is the exit's ceiling: the pot-forced minimum travel discounted by
-    // positionTravelScale, times the type's reliability. routeEase carries the
-    // per-step rail-room, rail-route and hit-power price (draw rail-room is why
-    // an early first cushion is discounted); forced = cap without reliability,
-    // since routeEase already multiplies reliability back in.
-    const forced = Math.exp(-minTravel / skill.positionTravelScale);
-    const cap = forced * routeReliability(type, g.dCueGhost, skill);
-    if (cap <= best) continue; // cannot beat what another exit already offers
-    const line = exitLine(g, locus, z.obstacles, CONTROL_RANGE);
+    const ceiling = routeReliability(type, shortest, skill);
+    if (ceiling <= best) continue;
     for (const sidespin of SIDESPINS) {
-      const spinCap = cap * sidespinReliability(sidespin, g.dCueGhost, skill);
+      if (z.mode !== 'full' && sidespin) break;
+      if (ceiling * sidespinReliability(sidespin, shortest, skill) <= best) break;
+      const exit = exitGeometry(g, type, sidespin, z.obstacles);
+      if (!exit) continue;
+      // The corrected cut sets the minimum travel forced by the pot.
+      // walkExit includes the stroke reliability in its per-step price.
+      const forced = Math.exp(-minCueTravel(exit, type) / skill.positionTravelScale);
+      const spinCap = forced * routeReliability(type, exit.dCueGhost, skill) *
+        sidespinReliability(sidespin, exit.dCueGhost, skill);
       if (spinCap <= best) continue;
+      const locus = caromLocus(exit, type);
+      if (!locus) continue;
+      const line = exitLine(exit, locus, z.obstacles, CONTROL_RANGE);
       for (const st of walkExit(
-        g, type, sidespin, z.obstacles, skill, CONTROL_STEP, CONTROL_RANGE, locus, line, () => best / forced,
+        exit, type, sidespin, z.obstacles, skill, CONTROL_STEP, CONTROL_RANGE, locus, line, () => best / forced,
       )) {
         if (st.ease * forced <= best) continue;
-        const next = recovery ? exitExpectation(st, g, type, sidespin, z, skill)
+        const next = recovery ? exitExpectation(st, exit, type, sidespin, z, skill)
           : bestNextValue(st.point, z, skill);
         const v = sat(next) * forced * st.ease;
         if (v > best) best = v;
         if (best >= spinCap - 1e-9) break;
       }
-      if (z.mode !== 'full') break;
     }
   }
   return best;
 }
 
+const MAX_SIDE = Math.max(...SIDESPINS.map(Math.abs));
+
 /**
- * onwardControl depends on the cue position only through the cut angle, its
- * side of the aim line, and (for draw and sidespin reliability) the cue-to-ghost distance:
- * every exit line is traced from the fixed ghost ball. Quantizing those
+ * From a clear bridge, approximate onward control by cut angle, side of
+ * the aim line and cue-to-ghost distance. Quantizing those
  * (1° cuts, 6″ distances) and memoizing per context makes onward-gated
  * zoneValue cheap enough for the route search to use the same gated zones
  * the renderer draws.
  */
-function cachedOnwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile, recovery = false): number {
+function cachedOnwardControl(
+  g: ShotGeometry, z: ZoneContext, skill: SkillProfile, recovery: boolean,
+  clearance = cueClearance(g, z.obstacles),
+): number {
+  // Adjacent positions in one bin can require different strokes.
+  if ((clearance && (clearance.bridge || clearance.minHeight > -TIP_LIMIT)) ||
+      (z.mode === 'full' && mayBridgeOverBall(g, z.obstacles, MAX_SIDE))) {
+    return onwardControl(g, z, skill, recovery);
+  }
   const side = cross(g.aim, g.cueDir) >= 0 ? 1 : 0;
   // Both screening passes use coarser bins.
   const screen = z.mode !== 'full';
@@ -324,6 +336,17 @@ export function recoveryControl(cue: Vec, z: ZoneContext, skill: SkillProfile): 
   return g ? cachedOnwardControl(g, z, skill, true) : 0;
 }
 
+// A blocker can graze the uncorrected approach but clear a compensated
+// shot. Only try corrections near an edge. The friction fit bounds the
+// tangent of the throw angle below 0.12, hence the maximum ghost shift.
+function canCorrectApproach(g: ShotGeometry, obstacles: Vec[]) {
+  for (const o of obstacles) {
+    if (!segmentClearsCircle(g.cue, g.ghost, o, 2 * BALL_R * (1 - 0.12))) return false;
+  }
+  return MOVING_SHOTS.some(type =>
+    SIDESPINS.some(spin => exitGeometry(g, type, spin, obstacles)));
+}
+
 /**
  * Value of having the cue ball at `c` for the zone's shot: pot probability,
  * discounted near rails and by lack of onward control; 0 when the position
@@ -331,29 +354,43 @@ export function recoveryControl(cue: Vec, z: ZoneContext, skill: SkillProfile): 
  */
 export function zoneValue(
   c: Vec, z: ZoneContext, skill: SkillProfile, onward: 'discount' | 'require' = 'discount',
+  excludeRailBand = false, minValue = 0,
 ): number {
   if (!z.ballPathClear) return 0;
   if (!onTable(c)) return 0;
   const dBall = dist(c, z.ball);
   if (ballComfort(dBall) <= 0) return 0;
-  let obstComfort = 1;
   for (const o of z.obstacles) {
-    const d = dist(c, o);
-    if (d < CUE_OBSTACLE_CLEARANCE) return 0;
-    obstComfort = Math.min(obstComfort, obstacleComfort(d));
+    if (dist(c, o) < CUE_OBSTACLE_CLEARANCE) return 0;
   }
-  const g = shotGeometry(c, z.ball, z.pocket);
-  if (!g) return 0;
+  const base = shotGeometry(c, z.ball, z.pocket);
+  if (!base) return 0;
+  const selected = z.potStroke && potGeometry(base, z.potStroke, skill.hitMax, z.obstacles);
+  if (selected === null) return 0;
+  const g = selected?.g ?? base;
+  if (excludeRailBand && railExcluded(c, g.cueDir)) return 0;
   if (g.cut >= skill.maxCut) return 0;
   // The cue ball must sit on the shooting side of the object ball
   // (behind the ghost ball), otherwise there is no shot.
   if (g.dCueGhost < 0.5) return 0;
-  if (!cuePathClear(c, g.ghost, z.obstacles)) return 0;
-  const pot = potProbability(g, z.pocket, skill);
+  if (!cuePathClear(c, g.ghost, z.obstacles)) {
+    if (selected || !canCorrectApproach(base, z.obstacles)) return 0;
+  }
+  const rollout = selected ? selected.hit * SLIDING_DISTANCE_SHARE * Math.cos(g.cut) ** 2 : undefined;
+  const pot = potProbability(g, z.pocket, skill, rollout);
   if (pot <= 0) return 0;
-  let v = pot * positionComfort(c, g.cueDir, dBall) * obstComfort;
+  const clearance = cueClearance(g, z.obstacles, z.potStroke?.sidespin, selected?.delivery.adjustment);
+  // A rolling launch uses the highest tip and least launch energy of
+  // the available actions. Even the pot-only zone must allow that stroke.
+  if (!selected && clearance && (clearance.minHeight > 1 / SPIN_GAIN ||
+      minimumHit(g) + g.dCueGhost >= launchLimit(clearance, skill.hitMax))) return 0;
+  const bridge = clearance ? 1 - (1 - skill.overBallReliability) * clearance.bridge : 1;
+  let v = pot * positionComfort(c, g.cueDir, dBall) * bridge;
+  if (v < minValue) return 0;
   if (z.next.length > 0 || z.nextValue) {
-    const control = cachedOnwardControl(g, z, skill);
+    // Alternative Leaves can use a different stroke. Start each exit from
+    // the original pot line so it gets its own correction exactly once.
+    const control = cachedOnwardControl(base, z, skill, false, clearance);
     // Keep dead ends out of sampled leaves. A viable exit pays its actual
     // execution cost when the solver plays it on the next step.
     if (!control) return 0;
@@ -507,7 +544,6 @@ function buildWindows(
   const aimBack = norm(sub(z.ball, z.pocket.target)); // direction away from pocket
   const halfFan = Math.min(skill.maxCut, (78 * Math.PI) / 180);
   const inner = 2 * BALL_R + 0.3;
-  const ghost = zoneGhost(z);
   const nr = Math.floor((maxRadius - inner) / FAN_DR) + 1;
   const radius = (j: number) => inner + j * FAN_DR;
 
@@ -520,8 +556,7 @@ function buildWindows(
     const row = new Uint8Array(nr);
     for (let j = 0; j < nr; j++) {
       const p = add(z.ball, scale(dir, radius(j)));
-      if (excludeRailBand && railExcluded(p, norm(sub(ghost, p)))) continue; // DEAD
-      const v = zoneValue(p, z, skill);
+      const v = zoneValue(p, z, skill, 'discount', excludeRailBand);
       row[j] = v < minValue * BRIDGE_RELATIVE ? DEAD : v >= minValue ? CORE : FEAS;
     }
     cls.push(row);
@@ -568,10 +603,17 @@ function buildWindows(
     }
   }
 
-  // The fan cell the landing falls in, so the played lobe can be picked by cell
-  // membership (robust where the annular polygon's concavities would fool a
-  // point-in-polygon test). -1 if the landing is off the fan.
+  // The stroke can put the landing exactly on the bar between fan samples.
+  // Keep the playable corners of that cell so the polygon does not cut it
+  // off. The clearance checks below still split edges that cross a ball.
   const land = landing ? landingCell(landing, z.ball, aimBack, halfFan, inner, nr) : null;
+  if (landing && land && zoneValue(landing, z, skill, 'discount', excludeRailBand) >= minValue) {
+    for (let i = Math.floor(land.ray); i <= Math.ceil(land.ray); i++) {
+      for (let j = Math.floor(land.radial); j <= Math.ceil(land.radial); j++) {
+        if (cls[i]?.[j] === FEAS) mask[i][j] = 1;
+      }
+    }
+  }
 
   // Stitch the mask into lobes: per ray, runs of window cells (broken at any
   // gap), each extending the one lobe it radially overlaps. Sample endpoints
@@ -600,8 +642,8 @@ function buildWindows(
     }
     if (lo >= 0) runs.push([lo, nr - 1]);
     // The run the landing sits in on its own ray tags its lobe as the played one.
-    const landRun = land && i === land[0]
-      ? runs.findIndex((run) => run[0] <= land[1] && land[1] <= run[1])
+    const landRun = land && i === land.i
+      ? runs.findIndex((run) => run[0] <= land.j && land.j <= run[1])
       : -1;
 
     const kept: Lobe[] = [];
@@ -641,7 +683,7 @@ function buildWindows(
   return [[...pick!.outer, ...pick!.inner.reverse()]];
 }
 
-/** The (ray, radial) fan cell a point falls in, or null if off the fan. */
+/** Fractional fan coordinates and the nearest sample, or null if off the fan. */
 function landingCell(
   p: Vec,
   ball: Vec,
@@ -649,17 +691,19 @@ function landingCell(
   halfFan: number,
   inner: number,
   nr: number,
-): [number, number] | null {
+) {
   const d = sub(p, ball);
   const len = Math.hypot(d.x, d.y);
   if (len < 1e-6) return null;
   let phi = Math.atan2(d.y, d.x) - Math.atan2(aimBack.y, aimBack.x);
   while (phi > Math.PI) phi -= 2 * Math.PI;
   while (phi < -Math.PI) phi += 2 * Math.PI;
-  const i = Math.round(((phi + halfFan) / (2 * halfFan)) * FAN_STEPS);
-  const j = Math.round((len - inner) / FAN_DR);
+  const ray = ((phi + halfFan) / (2 * halfFan)) * FAN_STEPS;
+  const radial = (len - inner) / FAN_DR;
+  const i = Math.round(ray);
+  const j = Math.round(radial);
   if (i < 0 || i > FAN_STEPS || j < 0 || j >= nr) return null;
-  return [i, j];
+  return { ray, radial, i, j };
 }
 
 /**

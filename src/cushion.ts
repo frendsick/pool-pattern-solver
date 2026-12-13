@@ -5,7 +5,7 @@ import { BALL_R } from './table';
 // Stock pooltool parameters for the comparison in docs/physics-benchmark.md.
 // The cushion nose touches above the equator. These are the vertical and
 // horizontal components of the unit radius to the contact point.
-const NOSE_RISE = 0.28;
+export const NOSE_RISE = 0.28;
 const NOSE_REACH = Math.sqrt(1 - NOSE_RISE ** 2);
 const RESTITUTION = 0.85;
 const CUSHION_FRICTION = 0.2;

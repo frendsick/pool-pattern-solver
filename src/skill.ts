@@ -2,6 +2,7 @@
 // this parameter object, so a skill slider later is a pure profile swap
 // (ADR-0002). v1 ships one fixed intermediate profile.
 
+import { aimStroke, cueClearance, cueElevation, elevationLoad, launchLimit, needsAimCheck } from './clearance';
 import { Vec, add, scale, dist, distPointSegment } from './geometry';
 import { maximumContactHit, minimumContactHit, strokeForContact } from './stroke';
 import { BALL_R, Pocket, MIN_X, MIN_Y, MAX_X, MAX_Y } from './table';
@@ -26,8 +27,8 @@ export interface SkillProfile {
   /** Std dev of the cue aim direction error, radians. */
   aimSigma: number;
   /**
-   * Std dev of object-ball direction noise at contact (cut-induced throw,
-   * cloth roll-off), radians. Unlike aim error it is NOT amplified by cue
+   * Residual object-ball direction noise after throw compensation, in
+   * radians. Unlike aim error it is not amplified by cue
    * travel — but the pocket's angular window shrinks with ball-to-pocket
    * distance while this noise stays, so long pots are punished even with the
    * cue ball parked close behind: closer pockets need much less accuracy.
@@ -117,6 +118,10 @@ export interface SkillProfile {
    * cue-to-ball distance (see routeReliability).
    */
   typeReliability: Record<ShotType, number>;
+  /** Chance of a clean bridge with a ball immediately behind the cue ball. */
+  overBallReliability: number;
+  /** Chance of clean delivery at the maximum cue elevation. */
+  elevatedReliability: number;
   /** Clean execution reliability for moderate spin at the reference distance. */
   sidespinReliability: number;
   /** Cue travel before contact, in inches, where the full sidespin cost applies. */
@@ -184,6 +189,8 @@ export const INTERMEDIATE: SkillProfile = {
   straightFollowMultiRailReliability: 0.75,
   positionTravelScale: 45,
   typeReliability: { stop: 0.99, follow: 0.98, runThrough: 0.93, lowTouch: 0.96, stun: 0.93, draw: 0.85 },
+  overBallReliability: 0.2,
+  elevatedReliability: 0.55,
   sidespinReliability: 0.85,
   sidespinReferenceDistance: 40,
   sidespinRailDirSigma: deg(1.4),
@@ -350,6 +357,11 @@ export function routeReliability(
   return Math.pow(skill.typeReliability[type], f);
 }
 
+export function elevationReliability(elevation: number, skill: SkillProfile) {
+  if (!Number.isFinite(elevation)) return 0;
+  return 1 - (1 - skill.elevatedReliability) * elevationLoad(elevation);
+}
+
 function sidespinScale(sidespin: Sidespin): number {
   return Math.abs(sidespin) / MODERATE_SIDESPIN;
 }
@@ -398,9 +410,11 @@ export function routeEase(
   firstRailDist: number | null,
   skill: SkillProfile,
   powerTravel = travel,
+  obstacles: Vec[] = [],
 ): number {
-  return exitEase(g, type, sidespin, skill).price(powerTravel) *
-    railPrice(g, type, rails, firstRailDist, skill);
+  const exit = exitEase(g, type, sidespin, skill, obstacles);
+  const price = exit.price(powerTravel);
+  return price ? price * exit.delivery(powerTravel) * railPrice(g, type, rails, firstRailDist, skill) : 0;
 }
 
 function railPrice(
@@ -410,11 +424,18 @@ function railPrice(
 }
 
 // Share the stroke limits and pot geometry across the speeds of one exit.
-function exitEase(g: ShotGeometry, type: ShotType, sidespin: Sidespin, skill: SkillProfile) {
-  const power = shotPower(g, type);
+function exitEase(
+  g: ShotGeometry, type: ShotType, sidespin: Sidespin, skill: SkillProfile, obstacles: Vec[],
+) {
+  // With spin, the corrected shaft can move into or away from a barrier.
+  // Keep the scan bounds optimistic and test delivery at each candidate speed.
+  const checkAim = sidespin !== 0 && needsAimCheck(g, obstacles, sidespin);
+  const clearance = sidespin ? null : cueClearance(g, obstacles);
+  const hitMax = launchLimit(clearance, skill.hitMax);
+  const power = shotPower(g, type, clearance?.minHeight);
   const roll = contactRoll(type);
-  const minHit = minimumContactHit(g.dCueGhost, roll, sidespin);
-  const maxHit = maximumContactHit(g.dCueGhost, roll, sidespin, skill.hitMax);
+  const minHit = minimumContactHit(g.dCueGhost, roll, sidespin, clearance?.minHeight);
+  const maxHit = maximumContactHit(g.dCueGhost, roll, sidespin, hitMax);
   const reliability = routeReliability(type, g.dCueGhost, skill) *
     sidespinReliability(sidespin, g.dCueGhost, skill);
   const pot = potAtPace(g, g.pocket, skill);
@@ -424,10 +445,20 @@ function exitEase(g: ShotGeometry, type: ShotType, sidespin: Sidespin, skill: Sk
     const hit = power.hitDistance(powerTravel);
     if (hit + 1e-9 < minHit || hit > maxHit + 1e-9) return 0;
     // The limit for reaching roll is inclusive. Launch power is exclusive.
-    if (hit >= maxHit - 1e-9 && !strokeForContact(g.dCueGhost, hit, roll, sidespin, skill.hitMax)) return 0;
+    if (hit >= maxHit - 1e-9 && !strokeForContact(g.dCueGhost, hit, roll, sidespin, hitMax)) return 0;
     return reliability * powerFactor(hit, skill) * (pot(power.objectRollout(hit)) / soft);
   };
-  return { price, min: Math.max(power.minTravel, power.share * minHit), max: power.share * maxHit, power };
+  // A firmer stroke can use a higher tip and need less elevation. Keep
+  // this term out of the decreasing upper bound used to stop the scan.
+  const delivery = (powerTravel: number) => {
+    if (!checkAim && !clearance) return 1;
+    const stroke = strokeForContact(g.dCueGhost, power.hitDistance(powerTravel), roll, sidespin, hitMax);
+    if (!stroke) return 0;
+    if (!checkAim) return elevationReliability(cueElevation(clearance, stroke.height), skill);
+    const aim = aimStroke(stroke, g, obstacles, sidespin, hitMax);
+    return aim ? elevationReliability(aim.elevation, skill) : 0;
+  };
+  return { price, delivery, min: Math.max(power.minTravel, power.share * minHit), max: power.share * maxHit, power };
 }
 
 export interface ExitStep {
@@ -457,8 +488,7 @@ export function exitLine(g: ShotGeometry, locus: CaromLocus, obstacles: Vec[], r
     }
   }
   const rail = line.travelled / locus.eta;
-  return { clear, room, rail: locus.arc ? Math.min(rail, railRoom / locus.arc) : rail,
-    blocked: undefined as Map<number, ExitStep> | undefined };
+  return { clear, room, rail: locus.arc ? Math.min(rail, railRoom / locus.arc) : rail };
 }
 
 /**
@@ -471,21 +501,13 @@ export function* walkExit(
   step: number, range: number, locus: CaromLocus, line: ReturnType<typeof exitLine>,
   controlFloor?: () => number,
 ): Generator<ExitStep> {
-  const exit = exitEase(g, type, sidespin, skill);
+  const exit = exitEase(g, type, sidespin, skill, obstacles);
   const { price, max } = exit;
   const minimum = sidespin ? Math.max(exit.min, line.rail) : exit.min;
   let power = Math.max(1, Math.ceil(minimum / step)) * step;
   if (power > max) return;
   const dir = locus.rollingDir;
   while (power <= max) {
-    // Before the first cushion sidespin cannot change a collision.
-    // Reuse blocked powers across spin settings, keeping interval breaks.
-    const prior = line.blocked?.get(power);
-    if (prior) {
-      yield prior;
-      power += step;
-      continue;
-    }
     // At higher speeds the rail-free price is an upper bound even if the
     // path avoids a collision or uses fewer cushions.
     const upper = price(power);
@@ -496,7 +518,7 @@ export function* walkExit(
       if (power > range) break;
       if (!sidespin) yield {
         travel: power, point: add(g.ghost, scale(locus.dir, power * locus.eta)), rails: 0,
-        dirAt: locus.dir, ease: upper,
+        dirAt: locus.dir, ease: upper * exit.delivery(power),
       };
       power += step;
       continue;
@@ -511,13 +533,16 @@ export function* walkExit(
     if (tr.travelled + extra > range) break;
     if (tr.outcome !== 'ok' && tr.rails === 0 && !locus.arc) break;
     const blocked = tr.outcome !== 'ok' || (sidespin !== 0 && tr.rails === 0);
-    const firstRail = tr.firstRail === null ? null : tr.firstRail + extra;
-    const result = {
-      travel: tr.travelled + extra, point: tr.end, rails: tr.rails, dirAt: tr.dirAt,
-      ease: blocked ? 0 : upper * railPrice(g, type, tr.rails, firstRail, skill), blocked,
-    };
-    if (tr.outcome !== 'ok' && tr.rails === 0) (line.blocked ??= new Map()).set(power, result);
-    yield result;
+    // Route intervals need a break at each blocked power. Onward control
+    // only needs playable exits. Neither case needs a delivery calculation
+    // after a collision has already ruled out the shot.
+    if (!blocked || !controlFloor) {
+      const firstRail = tr.firstRail === null ? null : tr.firstRail + extra;
+      yield {
+        travel: tr.travelled + extra, point: tr.end, rails: tr.rails, dirAt: tr.dirAt,
+        ease: blocked ? 0 : upper * exit.delivery(power) * railPrice(g, type, tr.rails, firstRail, skill), blocked,
+      };
+    }
     // Aim for one step of additional travel on the last leg.
     power += step / tr.retention;
   }

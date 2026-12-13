@@ -12,7 +12,7 @@ import {
   sub,
   dist,
 } from './geometry';
-import type { Stroke } from './stroke';
+import { contactAt, rollingEnergy, type Stroke } from './stroke';
 import { aimAt } from './pocket';
 import { BALL_R, Ball, Layout, Pocket, POCKETS } from './table';
 import {
@@ -24,6 +24,7 @@ import {
 import { SkillProfile, potProbability } from './skill';
 import {
   ZoneContext,
+  ZONE_RELATIVE,
   zoneBar,
   zoneContext,
   zoneValue,
@@ -207,8 +208,8 @@ export function expandNodes(
   surfaces: (ValueSurface | null)[],
   skill: SkillProfile,
   mode: SearchMode = 'full',
+  targets = zoneTargets(balls, m, surfaces, skill, mode),
 ): Node[] {
-  const targets = zoneTargets(balls, m, surfaces, skill, mode);
   const { obstacles: laterPos } = zoneInputsForBall(balls, m, surfaces);
   return expandToTargets(nodes, balls[m], laterPos, targets, skill, mode);
 }
@@ -263,8 +264,8 @@ function expandPass(
       ball: p.ball,
       pocket: p.pocket,
       cuePos: p.cuePos,
-      ghost: p.g.ghost,
-      cutDeg: (p.g.cut * 180) / Math.PI,
+      ghost: c.g.ghost,
+      cutDeg: (c.g.cut * 180) / Math.PI,
       potProb: result.pot,
       type: c.type,
       stroke: c.stroke,
@@ -336,10 +337,14 @@ function resolveShotZones(
     const next = shots[i + 1];
     const { obstacles, gate } = zoneInputsForBall(balls, firstBallIndex + i + 1, surfaces);
     const zc = zoneContext(next.ball.pos, next.pocket, obstacles, [], gate);
-    if (dist(next.pocket.target, next.pocket.center) > 0) {
-      // The incoming interval used the center of the pocket. The new aim
-      // changes the cut even when the cue ball stops at the same point.
-      shot.windowRef = zoneValue(next.cuePos, zc, skill);
+    const impact = contactAt(next.stroke, dist(next.cuePos, next.ghost));
+    if (impact && next.type) {
+      zc.potStroke = { type: next.type, sidespin: next.sidespin, hit: rollingEnergy(impact.speed) };
+      // The interval used an estimated pot. Keep its landing inside the
+      // window when the selected stroke changes the cut or the pocket pace.
+      const landing = zoneValue(next.cuePos, zc, skill);
+      shot.windowRef = dist(next.pocket.target, next.pocket.center) > 0
+        ? landing : Math.min(shot.windowRef ?? Infinity, landing / ZONE_RELATIVE);
     }
     shot.zone = zc;
     if (!shot.path || shot.zoneLen === null) continue;
@@ -572,7 +577,7 @@ function searchLayout(
   let nodes = initialNodes(layout, skill, surfaces, nextTargets, mode);
   if (nodes.length === 0) return null;
   for (let k = 1; k < layout.balls.length; k++) {
-    nodes = expandNodes(nodes, layout.balls, k, surfaces, skill, mode);
+    nodes = expandNodes(nodes, layout.balls, k, surfaces, skill, mode, k === 1 ? nextTargets : undefined);
     // Each later leg is a conditional probability bounded by one.
     if (nodes.length === 0 || nodes.every(node => node.score < minimumScore)) return null;
   }

@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { cueClearance, cueElevation } from '../src/clearance';
 import { evaluateStroke } from '../src/execution';
 import { dist, scale, sub, vec, type Vec } from '../src/geometry';
 import { minCueTravel, minStrokeTravel, shotGeometry, strokeForRoute, traceShot } from '../src/shots';
-import { INTERMEDIATE, potProbability, type SkillProfile } from '../src/skill';
+import { elevationReliability, INTERMEDIATE, potProbability, type SkillProfile } from '../src/skill';
 import { contactAt } from '../src/stroke';
 import { pocketById } from '../src/table';
+import { tracePot } from '../src/throw';
 
 const exact: SkillProfile = {
   ...INTERMEDIATE, aimSigma: 0, throwSigma: 0, tipHeightSigma: 0, tipSideSigma: 0,
+  elevatedReliability: 1,
   launchSpeedSigma: { stop: 0, stun: 0, draw: 0, lowTouch: 0, runThrough: 0, follow: 0 },
 };
 const speedOnly = {
@@ -77,14 +80,17 @@ describe('joint execution outcomes', () => {
     expect(result.safe).toBe(result.pot);
   });
 
-  it('recovers the analytical aim and throw estimate on an open, long pot', () => {
+  it('distinguishes cut-dependent throw from residual noise on an open, long pot', () => {
     const shot = shotGeometry(vec(88, 42), vec(50, 24), pocketById('BL'))!;
     const stroke = strokeForRoute(shot, 'follow', 0, minCueTravel(shot, 'follow'), exact.hitMax)!;
     const skill = { ...exact, aimSigma: INTERMEDIATE.aimSigma, throwSigma: INTERMEDIATE.throwSigma };
     const pot = evaluateStroke(shot, 'follow', 0, stroke, [], skill, false).pot;
     expect(pot).toBeGreaterThan(0.3);
     expect(pot).toBeLessThan(0.7);
-    expect(pot).toBeCloseTo(potProbability(shot, shot.pocket, skill), 2);
+    // On a nearly full hit, throw partly cancels the effect of small aim errors.
+    const estimate = potProbability(shot, shot.pocket, skill);
+    expect(pot).toBeGreaterThan(estimate);
+    expect(pot - estimate).toBeLessThan(0.03);
     expect(evaluateStroke(shot, 'follow', 0, stroke, [], skill, true).pot).toBe(pot);
   });
 });
@@ -94,10 +100,11 @@ describe('the stroke sets the carom', () => {
     // Keep the intended contact, speed at impact and leave identical.
     function draw(distance: number) {
       const cue = sub(g.ghost, scale(g.cueDir, distance));
-      const shot = shotGeometry(cue, eight, g.pocket)!;
-      const stroke = strokeForRoute(shot, 'draw', 0, 35, exact.hitMax)!;
+      const base = shotGeometry(cue, eight, g.pocket)!;
+      const { g: shot, powerTravel } = tracePot(base, 'draw', 0, [], 35)!;
+      const stroke = strokeForRoute(shot, 'draw', 0, powerTravel, exact.hitMax)!;
       const soft = { ...stroke, speed: stroke.speed * (1 - speedOnly.launchSpeedSigma.draw) };
-      const roll = contactAt(soft, distance)!.roll;
+      const roll = contactAt(soft, shot.dCueGhost)!.roll;
       const result = evaluateStroke(shot, 'draw', 0, stroke, [], speedOnly, false,
         p => Number(dist(p, vec(65, 48.5)) < 8));
       return { roll, ...result };
@@ -142,9 +149,24 @@ describe('the stroke sets the carom', () => {
       evaluateStroke(g, 'follow', sidespin, stroke, [], { ...exact, tipSideSigma }, false,
         p => Number(dist(p, position) < radius));
     expect(play(0, trace.end, 1e-7).joint).toBeCloseTo(1);
-    const uncertain = play(0.035, target, 2);
+    // The change in contact can offset part of the change in rebound.
+    // Both signs of tip error miss by more than an inch.
+    const uncertain = play(0.035, target, 1);
     expect(uncertain.pot).toBeCloseTo(1);
     expect(uncertain.safe).toBeCloseTo(1);
     expect(uncertain.joint).toBe(0);
+    expect(play(0.035, target, 3).joint).toBeCloseTo(1);
   });
+});
+
+it('prices the extra elevation needed when a sampled tip lands lower over a ball', () => {
+  const cue = vec(50, 14), ball = vec(50, 25), obstacles = [vec(50, 11.6)];
+  const shot = shotGeometry(cue, ball, pocketById('TS'))!;
+  const stroke = strokeForRoute(shot, 'follow', 0, 10, exact.hitMax, obstacles)!;
+  const skill = { ...exact, elevatedReliability: 0.6, tipHeightSigma: 0.01 };
+  const lower = cueElevation(cueClearance(shot, obstacles), stroke.height - skill.tipHeightSigma);
+  expect(lower).toBeGreaterThan(stroke.elevation!);
+  const result = evaluateStroke(shot, 'follow', 0, stroke, obstacles, skill, false);
+  const normal = elevationReliability(stroke.elevation!, skill);
+  expect(result.pot).toBeCloseTo((normal + elevationReliability(lower, skill)) / 2, 8);
 });

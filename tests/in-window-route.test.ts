@@ -69,9 +69,11 @@ describe('prefer an in-window touch over a long rail-follow that leaves the wind
   });
 
   it('plays the 7 with a short in-window route, not a 47" one-rail follow', () => {
-    const s7 = pattern.shots[6];
+    // Preserve the incoming leave from the throw model. A different
+    // approach to the 7 can put the cue outside the short Route's window.
+    const [s7] = solveFromCue(layout, INTERMEDIATE, 6, vec(58.82, 39.64))!.shots;
     expect(s7.ball.num).toBe(7);
-    // A low-movement route that stays in the 8's window — not the rail loop.
+    expect(s7.zoneLen!).toBeGreaterThan(s7.travel / 2);
     expect(s7.rails).toBe(0);
     expect(s7.travel ?? 0).toBeLessThan(15);
     expect(s7.type === 'follow' && s7.rails >= 1).toBe(false);

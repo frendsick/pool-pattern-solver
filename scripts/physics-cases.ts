@@ -37,7 +37,7 @@ function shot(name: string, cue: Vec, eight: Vec, pocket: PocketId, type: ShotTy
               spin: Sidespin, input: number | PlannedShot, nine?: Vec) {
   const obstacles = nine ? [nine] : [];
   const plan = typeof input === 'number' ? undefined : input;
-  const g = shotGeometry(cue, eight, plan?.pocket ?? pocketById(pocket))!;
+  const g = shotGeometry(cue, eight, plan?.pocket ?? pocketById(pocket), plan?.ghost)!;
   const trace = typeof input === 'number'
     ? traceShotAtPower(g, type, input, obstacles, { sidespin: spin })
     : traceShot(g, type, input.travel, obstacles, { sidespin: spin });

@@ -134,7 +134,7 @@ it('gives up pot margin to draw off line and replays the chosen aim after worker
   expect(shot.zoneLen!).toBeLessThanOrEqual(shot.travel + 1e-8);
 
   const straight = shotGeometry(cue, eight, center)!;
-  const chosen = shotGeometry(cue, eight, shot.pocket)!;
+  const chosen = shotGeometry(cue, eight, shot.pocket, shot.ghost)!;
   expect(shot.ghost).toEqual(chosen.ghost);
   expect(potProbability(chosen, shot.pocket, INTERMEDIATE))
     .toBeLessThan(potProbability(straight, center, INTERMEDIATE));
@@ -154,8 +154,8 @@ it('gives up pot margin to draw off line and replays the chosen aim after worker
   expect(scene.shot!.path).toEqual(shot.path);
   const replay = buildPlayback(shot);
   let closest = Infinity;
-  for (let i = 0; i < 500; i++) {
-    const { object } = replay.at(replay.duration * i / 500);
+  for (let i = 0; i < 2000; i++) {
+    const { object } = replay.at(replay.duration * i / 2000);
     if (!object) continue;
     expect(distPointSegment(object, eight, scene.shot!.pocketTarget)).toBeLessThan(1e-8);
     closest = Math.min(closest, dist(object, shot.pocket.target));

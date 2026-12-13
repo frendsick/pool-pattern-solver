@@ -1,12 +1,17 @@
-import { add, cross, dot, len, scale, sub, type Vec } from './geometry';
+import {
+  aimStroke, approachDeflection, cueClearance, cueElevation, launchLimit, needsAimCheck, USUAL_ELEVATION,
+} from './clearance';
+import { decaySpin } from './cushion';
+import { cross, dot, len, rotate, sub, type Vec } from './geometry';
 import { sampledPocketAngles } from './pocket';
 import {
   pocketPace, shotWithAimError, SLIDING_DISTANCE_SHARE, traceContact,
   type ShotGeometry, type ShotType, type Sidespin,
 } from './shots';
-import { aimError, pocketMargin, potWithThrow, type SkillProfile } from './skill';
+import { aimError, elevationReliability, pocketMargin, potWithThrow, type SkillProfile } from './skill';
 import { contactAt, launchSpin, rollingEnergy, rollingSpeed, TIP_LIMIT, type Stroke } from './stroke';
 import { BALL_R } from './table';
+import { throwAngle } from './throw';
 
 // Four-point Gauss-Hermite rule for a standard normal aim error.
 const ROOT = Math.sqrt(6);
@@ -49,8 +54,7 @@ export function evaluateStroke(
   g: ShotGeometry, type: ShotType, sidespin: Sidespin, stroke: Stroke, obstacles: Vec[],
   skill: SkillProfile, fromHand: boolean, leaveValue?: (position: Vec) => number,
 ) {
-  const cue = sub(g.ghost, scale(g.cueDir, g.dCueGhost));
-  const ball = add(g.ghost, scale(g.aim, 2 * BALL_R));
+  const { cue, ball } = g;
   const soft = pocketMargin(g, g.pocket, skill)?.(pocketPace(g));
   const clear = clearAngles(ball, g.aim, g.dBallPocket, obstacles);
   // Use the nominal contact distance to place the nodes. An obstacle
@@ -58,15 +62,20 @@ export function evaluateStroke(
   // shotWithAimError still checks the actual approach for every node.
   const approach = clearAngles(cue, g.cueDir, g.dCueGhost, obstacles);
   const side = sidespin * TIP_LIMIT;
-  const maxSpeed = rollingSpeed(skill.hitMax);
-  if (!soft || !clear || !approach ||
-      Math.hypot(stroke.height, side) > TIP_LIMIT + 1e-12 || !(stroke.speed > 0 && stroke.speed < maxSpeed)) {
+  const delivery = aimStroke(stroke, g, obstacles, sidespin, skill.hitMax);
+  if (!soft || !clear || !approach || !delivery || Math.hypot(stroke.height, side) > TIP_LIMIT + 1e-12) {
     return { pot: 0, safe: 0, joint: 0 };
   }
+  const maxSpeed = rollingSpeed(delivery.limit);
+  // Ordinary center-axis delivery already contributes to the profile's aim noise.
+  const deflects = sidespin !== 0 || delivery.elevation > USUAL_ELEVATION;
 
   const ease = fromHand ? skill.handDirEase : 1;
   const aimSigma = aimError(g, skill);
   const speedSigma = skill.launchSpeedSigma[type];
+  const maxSide = Math.abs(sidespin) + skill.tipSideSigma * ease / TIP_LIMIT;
+  const restricted = delivery.elevation > USUAL_ELEVATION ||
+    needsAimCheck(g, obstacles, maxSide, OUTER * aimSigma);
   // Concentrate the aim nodes where a pot is plausible. Approximate the
   // mouth by a uniform angular window convolved with throw, then correct
   // the weights by the ratio of true to sampled normal densities.
@@ -87,10 +96,8 @@ export function evaluateStroke(
     const edge = sign > 0 ? approach.left : approach.right;
     const bounded = edge < OUTER * spread * aimSigma;
     const angle = bounded ? sign * edge * fraction : z * spread * aimSigma;
-    const actual = shotWithAimError(g, cue, ball, angle, obstacles);
-    if (!actual) continue;
-    const error = Math.atan2(cross(g.aim, actual.aim), dot(g.aim, actual.aim));
-    const share = SLIDING_DISTANCE_SHARE * Math.cos(actual.cut) ** 2;
+    const straight = deflects ? null : shotWithAimError(g, cue, ball, angle, obstacles);
+    if (!deflects && !straight) continue;
     const aimMass = bounded
       ? edge / (2 * aimSigma * Math.sqrt(2 * Math.PI)) * Math.exp(-0.5 * (angle / aimSigma) ** 2)
       : weight * spread * Math.exp((1 - spread ** 2) * z ** 2 / 2);
@@ -98,24 +105,46 @@ export function evaluateStroke(
     // axes is balanced and uncorrelated in just 16 strokes.
     for (const pace of [-1, 1]) {
       for (const vertical of [-1, 1]) {
-        const speed = Math.min(maxSpeed, stroke.speed * (1 + pace * speedSigma));
+        let speed = Math.min(maxSpeed, stroke.speed * (1 + pace * speedSigma));
         const height = stroke.height + vertical * skill.tipHeightSigma * ease;
         const offset = side + sign * pace * vertical * skill.tipSideSigma * ease;
         // The practical tip limit bounds both coordinates. Cap the offset
         // radially so a legal stroke right at the limit can still be played.
         const limit = Math.max(1, Math.hypot(height, offset) / TIP_LIMIT);
-        const impact = contactAt({ speed, height: height / limit }, actual.dCueGhost);
+        const sampledSide = offset / (limit * TIP_LIMIT);
+        const sampledHeight = height / limit;
+        let elevation = delivery.elevation;
+        if (restricted) {
+          // A player can raise the shaft to clear a lower tip contact,
+          // but still aims for the intended amount of swerve.
+          const clearance = cueClearance(g, obstacles, sampledSide, delivery.adjustment + angle);
+          elevation = Math.max(elevation, cueElevation(clearance, sampledHeight));
+          if (!Number.isFinite(elevation)) continue;
+          speed = Math.min(speed, rollingSpeed(launchLimit(clearance, skill.hitMax)));
+        }
+        const reliability = elevationReliability(elevation, skill);
+        // Hold the intended compensation fixed while speed and tip errors
+        // change the squirt and swerve of each delivered stroke.
+        const actual = straight && elevation === USUAL_ELEVATION ? straight :
+          shotWithAimError(g, cue, ball, angle + delivery.adjustment +
+            approachDeflection(g.dCueGhost, speed, sampledHeight, sampledSide, elevation), obstacles);
+        if (!actual) continue;
+        const offsetAngle = Math.atan2(cross(g.aim, actual.normal), dot(g.aim, actual.normal));
+        const share = SLIDING_DISTANCE_SHARE * Math.cos(actual.cut) ** 2;
+        const impact = contactAt({ speed, height: sampledHeight }, actual.dCueGhost);
         if (!impact) continue;
         const rollout = rollingEnergy(impact.speed) * share;
-        const gap = sampledPocketAngles(g.pocket, ball, actual.aim, rollout);
+        const spin = launchSpin(0, sampledSide).spin * speed;
+        const deflection = throwAngle(actual, impact.speed, impact.roll, decaySpin(spin, impact.loss, 0));
+        const error = offsetAngle + deflection;
+        const gap = sampledPocketAngles(g.pocket, ball, rotate(actual.normal, deflection), rollout);
         if (!gap) continue;
         // Express obstacle limits relative to the sampled line too.
         const left = Math.min(clear.left - error, gap.left);
         const right = Math.min(clear.right + error, gap.right);
-        const made = aimMass / 4 * potWithThrow(left, right, 0, skill.throwSigma);
+        const made = reliability * aimMass / 4 * potWithThrow(left, right, 0, skill.throwSigma);
         if (made <= 0) continue;
         pot += made;
-        const spin = launchSpin(0, offset / (limit * TIP_LIMIT)).spin * speed;
         const trace = traceContact(actual, impact, spin, obstacles);
         if (trace.outcome !== 'ok') continue;
         safe += made;

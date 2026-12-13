@@ -4,7 +4,7 @@ import { BALL_R, Layout, pocketById } from '../src/table';
 import { INTERMEDIATE } from '../src/skill';
 import { routeCandidates, zoneTargets } from '../src/route';
 import { solve, type PlannedShot } from '../src/solver';
-import { shotGeometry, traceShot, traceShotAtPower } from '../src/shots';
+import { shotGeometry, strokeForRoute, traceShot, traceShotAtPower } from '../src/shots';
 import { zoneBar, zoneValue } from '../src/zone';
 import { surfacesForLayout } from '../src/value';
 
@@ -36,13 +36,15 @@ function firstShotTargets(balls = layout.balls) {
 }
 
 function expectSpeedRoom(shot: PlannedShot, short: number, long: number) {
-  const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket)!;
+  const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket, shot.ghost)!;
   const zone = shot.zone!;
+  const obstacles = [zone.ball, ...zone.obstacles];
   const bar = zoneBar(zone, INTERMEDIATE, 0, shot.windowRef!);
   for (let delta = -short; delta <= long; delta++) {
-    const probe = traceShot(g, shot.type!, shot.travel + delta,
-      [zone.ball, ...zone.obstacles], { sidespin: shot.sidespin });
+    const probe = traceShot(g, shot.type!, shot.travel + delta, obstacles, { sidespin: shot.sidespin });
     expect(probe.outcome).toBe('ok');
+    const stroke = strokeForRoute(g, shot.type!, shot.sidespin, probe.powerTravel, INTERMEDIATE.hitMax, obstacles);
+    expect(stroke).not.toBeNull();
     expect(zoneValue(probe.end, zone, INTERMEDIATE)).toBeGreaterThanOrEqual(bar);
   }
 }
@@ -98,13 +100,14 @@ describe('handball long follow fallback (seed 791175205)', () => {
     )!;
     expect(route).toBeDefined();
     const options = { sidespin: route.sidespin };
-    const open = traceShot(g, 'follow', route.travel, obstacles, options);
+    const open = traceShot(route.g, 'follow', route.travel, obstacles, options);
     expect(open.outcome).toBe('ok');
     expect(dist(open.end, route.landing)).toBeLessThan(0.001);
 
-    const blocked = traceShotAtPower(g, 'follow', open.powerTravel, [...obstacles, nine], options);
+    const blocked = traceShotAtPower(route.g, 'follow', open.powerTravel, [...obstacles, nine], options);
     expect(blocked.outcome).toBe('ball');
-    expect(blocked.rails).toBe(1);
+    // The corrected aim can reach the 9 before the cushion.
+    expect(blocked.rails).toBeLessThanOrEqual(1);
     expect(dist(blocked.end, nine)).toBeCloseTo(2 * BALL_R);
   });
 
@@ -112,29 +115,19 @@ describe('handball long follow fallback (seed 791175205)', () => {
     const pattern = solve(layout, INTERMEDIATE);
     expect(pattern).not.toBeNull();
     const [first, six, seven] = pattern!.shots;
-    // The 6 is near the opposite end rail. Allow a different stroke or
-    // pocket if it leaves a simple cut and a usable window on the 7.
+    // A single cushion can take the cue ball across the table while
+    // keeping the approach to both the 6 and 7 within two diamonds.
+    expect(first.rails).toBeLessThanOrEqual(1);
+    expect(first.travel).toBeLessThan(100);
     expect(dist(six.cuePos, six.ball.pos)).toBeLessThan(25);
     expect(six.cutDeg).toBeLessThan(30);
-    // The 5 can now reach a short approach to the 6 via both long rails.
-    expect(first.rails).toBeLessThanOrEqual(2);
-    expect(first.travel).toBeLessThan(100);
-    // With a powered slide the path beyond the landing can differ from
-    // an extension of the last segment. Check both sides of the actual leave.
-    const g = shotGeometry(first.cuePos, first.ball.pos, first.pocket)!;
-    const zone = first.zone!;
-    for (const delta of [-4, -3, -2, -1, 0, 1, 2, 3]) {
-      const probe = traceShot(g, first.type!, first.travel + delta,
-        [zone.ball, ...zone.obstacles], { sidespin: first.sidespin });
-      expect(probe.outcome).toBe('ok');
-      const value = zoneValue(probe.end, zone, INTERMEDIATE);
-      expect(value).toBeGreaterThan(0.5);
-      if (Math.abs(delta) <= 2) {
-        expect(value).toBeGreaterThanOrEqual(zoneBar(zone, INTERMEDIATE, 0, first.windowRef!));
-      }
-    }
+    expect(six.potProb).toBeGreaterThan(0.8);
+    expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(25);
+    expect(seven.potProb).toBeGreaterThan(0.9);
+    // The opening draw reaches the window at its near edge. Check the
+    // full seven inches of extra pace and both sides of the next leave.
+    expectSpeedRoom(first, 0, 7);
     expectSpeedRoom(six, 2, 5);
-    expect(seven.potProb).toBeGreaterThan(0.8);
     expect(pattern!.score).toBeGreaterThan(0.08);
   });
 });

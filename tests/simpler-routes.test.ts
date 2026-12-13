@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { vec, dist } from '../src/geometry';
 import { Layout } from '../src/table';
 import { INTERMEDIATE } from '../src/skill';
-import { solve } from '../src/solver';
+import { solve, solveFromCue } from '../src/solver';
 
 // Seed 349500940, 5 balls (round after the long-follow calibration): the
 // solver had started stringing together long follow routes, including a
@@ -20,17 +20,19 @@ describe('simpler routes over long multi-rail follow', () => {
     ],
   };
 
-  it('does not choose the old long-follow chain', () => {
-    const pattern = solve(layout, INTERMEDIATE);
+  it('takes the short direct Route from the original leave on the 7', () => {
+    // Keep the choice on the 7 independent of a change to the opening
+    // placement or to the pocket selected on the 6.
+    const pattern = solveFromCue(layout, INTERMEDIATE, 2, vec(67.04, 32.68));
     expect(pattern).not.toBeNull();
 
-    const [, , s3] = pattern!.shots;
-    expect(s3.ball.num).toBe(7);
-    expect(s3.rails).toBeLessThanOrEqual(1);
-    expect(s3.travel).toBeLessThan(70);
-    expect(dist(s3.landing!, layout.balls[2].pos)).toBeLessThan(55);
-    // Physical rail energy and pot speed reduce the old confidence estimate.
-    expect(pattern!.score).toBeGreaterThan(0.12);
+    const [seven, eight] = pattern!.shots;
+    expect(seven.ball.num).toBe(7);
+    expect(seven.rails).toBe(0);
+    expect(seven.travel).toBeLessThan(25);
+    expect(dist(seven.landing!, seven.ball.pos)).toBeLessThan(25);
+    expect(eight.cutDeg).toBeLessThan(15);
+    expect(pattern!.score).toBeGreaterThan(0.5);
   });
 
   it('uses short routes when stop or draw is already in the next window', () => {
@@ -63,7 +65,9 @@ describe('simpler routes over long multi-rail follow', () => {
   });
 
   it('does not prefer rail follow when the 8 is already in the 9 window', () => {
-    const pattern = solve({
+    // Fix the leave on the 7. A new Ball in Hand solution can
+    // approach the 8 from the other side, outside the 9 window.
+    const pattern = solveFromCue({
       seed: 336928854,
       balls: [
         { num: 5, pos: vec(83.13, 34.05) },
@@ -72,11 +76,10 @@ describe('simpler routes over long multi-rail follow', () => {
         { num: 8, pos: vec(77.76, 16.20) },
         { num: 9, pos: vec(29.34, 6.57) },
       ],
-    }, INTERMEDIATE);
+    }, INTERMEDIATE, 2, vec(43, 25.5));
     expect(pattern).not.toBeNull();
 
-    const s7 = pattern!.shots[2];
-    const s8 = pattern!.shots[3];
+    const [s7, s8, s9] = pattern!.shots;
     expect(s7.ball.num).toBe(7);
     // A cushion can help on the 7. The 8 already has a direct leave.
     expect(s7.rails).toBeLessThanOrEqual(1);
@@ -90,6 +93,6 @@ describe('simpler routes over long multi-rail follow', () => {
     expect(dist(s8.landing!, s8.ball.pos)).toBeLessThan(25);
     // A shorter Route can spend its entire length inside the window.
     expect(s8.zoneLen!).toBeGreaterThanOrEqual(Math.min(10, s8.travel) - 1e-8);
-    expect(pattern!.shots[4].cutDeg).toBeLessThan(15);
+    expect(s9.cutDeg).toBeLessThan(15);
   });
 });
