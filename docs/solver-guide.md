@@ -126,7 +126,10 @@ reliability, landing spread, and zone feasibility:
 - `cutSweetMax` and `cutGrowth`: gradual difficulty growth for thinner cuts.
 - `thinCutMaxDist`: distance gate for very thin cuts and distance scale for
   draw difficulty.
-- `speedSigma`: shot-type relative distance error.
+- `launchSpeedSigma` sets the relative error in launch speed by Shot Type.
+- `tipHeightSigma` and `tipSideSigma` set vertical and horizontal tip
+  placement errors in ball radii. These and the launch errors are estimates.
+- `speedSigma` sets approximate travel error for candidate search.
 - `speedSigmaFloor`: minimum landing-distance uncertainty by shot type.
 - `dirSigma`: shot-type departure-direction uncertainty.
 - `railDirSigma`: added direction uncertainty per rail.
@@ -147,22 +150,39 @@ reliability, landing spread, and zone feasibility:
 - `positionTravelScale`: discount for cue-ball travel forced by the pot.
 - `typeReliability`: clean execution reliability by shot type.
 - `drawRailRoom`: first-rail room needed for draw and touch-of-low.
-- `handDirEase`: direction-error reduction for routes played from ball in hand.
+- `handDirEase` reduces tip placement error on the first shot from Ball in
+  Hand or an exact Alternative Leave. Pot aim retains its usual uncertainty.
 - `hitComfort` and `hitMax`: hit-power comfort range and hard ceiling, in
   equivalent rolling inches. The power price uses impact energy. The ceiling
   also limits launch energy before cloth losses.
 
-`potProbability` accepts the object ball's unobstructed roll-out. A faster
-arrival narrows the effective pocket margin. `potPaceFactor` converts the
-pot already priced at minimum pace to the chosen route's actual pace, so the
-route search and onward-control gate use the same adjustment. `FAST_POCKET_WIDTH`
-sets the jaw-width floor as a fraction of the soft-shot margin. It is a
-calibration limit, not measured pocket geometry.
+`potProbability` estimates a pot for candidate search and Position Windows.
+`pocketMargin` narrows the effective mouth for faster object balls.
+`FAST_POCKET_WIDTH` sets the lower limit relative to the margin at pocket pace.
 
-The quadrature samples in [src/skill.ts](../src/skill.ts) also affect solver
-decisions: `DIST_NODES`, `DIST_WEIGHTS`, `DIR_NODES`, and `DIR_WEIGHTS`.
-They define the deterministic landing-error integration used when evaluating
-position routes.
+[src/execution.ts](../src/execution.ts) owns the joint probability estimate.
+`evaluateStroke` uses deterministic samples of aim, launch speed and both
+tip offsets. The aim nodes concentrate near the pot line. Their weights
+account for that change of distribution. The other three errors use
+balanced pairs of signs. Treat the results as estimates, especially for
+small openings between blockers. Tip offsets stay within the practical
+limit and launch speed saturates at the player's ceiling.
+
+Each sample checks the approach, finds the actual contact point and
+calculates the speed and spin there. `potWithThrow` integrates the remaining
+object-ball direction noise over the visible part of the mouth. The
+object ball must reach the pocket. `traceContact` in [src/shots.ts](../src/shots.ts)
+uses the actual roll, including any lost backspin, for that sample's
+cue-ball path. A scratch or collision earns zero position credit. A miss
+cannot earn credit even if it leaves the cue ball in the window.
+The onward-control estimate ranks candidate leaves and rejects dead ends.
+A viable sample gets the pot-only zone value. The next Route pays its
+execution cost once, when the solver plays it.
+
+The travel and direction estimates in [src/skill.ts](../src/skill.ts)
+still serve proposal ranking, window descriptions and geometric comparisons.
+`DIST_NODES` and `DIST_WEIGHTS` also estimate stop drift in onward control.
+The final stroke evaluation replaces the old landing perturbations.
 
 [src/skill.ts](../src/skill.ts) also owns two shared route-pricing primitives,
 the single source for what the route search and the onward-control gate used to
@@ -394,8 +414,7 @@ and position expectation:
   Both use `SCREEN_WALK_STEP` for coarse landing proposals and skip the
   window peak scan. Full search keeps the exact curved-route samples.
   The scan stops at the travel limit or the maximum achievable stroke.
-  Selected landings and uncertainty samples still use `traceShot` in every
-  pass. Screening scores are ordering hints, never accepted puzzle scores.
+  Selected landings use `traceShot`. Each execution sample uses `traceContact`. Screening scores are ordering hints, never accepted puzzle scores.
 - `ZONE_VMIN`: minimum effective value while identifying usable path runs.
 - `SIMPLE_ROUTE_MAX_TRAVEL`: maximum no-rail stop/stun/low/draw travel that
   can count as the simple baseline when pricing redundant long rail-follow.
@@ -405,15 +424,15 @@ and position expectation:
   but the lateral scan compares raw `zoneValue` against that route's raw
   equivalent bar. A long multi-rail path running down a narrow lobe no longer
   gets full window credit from path length alone. The lobe also needs enough
-  in-bar width across the route for the route's direction spread.
-- `redundantLongFollowFactor`: penalizes a long rail-follow when a comparable
+  in-bar width for uncertainty in the cushion response alone. Stroke
+  samples already account for direction changes from the hit.
+- `redundantLongFollowFactor`: lowers the proposal rank of a long rail-follow when a comparable
   short no-rail route reaches about the same window. The short route also
   stays inside the position window the whole way, while the rail follow loops
   outside it, so this also encodes the "stay in the window" preference. Gated
   on closeness: a long follow that is the only way to a far window keeps its
   full value. Its travel ramp controls how fast the in-window route wins.
 - `LANDING_RAIL_INSET`: strict-pass clearance from awkward rail-band landings.
-- `SCRATCH_MARGIN`: near-pocket scratch-risk margin.
 - `zoneTargets`: which pockets are eligible for the next ball.
 - `routeCandidates` considers stops and the actions in `MOVING_SHOTS`,
   including stun-run-through. Rail Routes compete with and without
@@ -427,37 +446,22 @@ and position expectation:
   A stop needs no interval.
   A higher peak with spin can raise the strict bar for spin Routes only.
   Natural Routes keep their original bar until landing uncertainty is priced.
-- `expectedNextPot`: landing-spread quadrature used for final position value.
-  Each distance sample resolves its own curve and cushion power. Truncated and
-  invalid traces contribute zero.
-- `pocketRisk`: deterministic scratch-risk penalty for paths near pocket
-  mouths.
-- `finalSafetyRoute`: the final ball's Route. It has no next Position Window,
-  so it is chosen for safety by enumerating every open pocket x shot type at
-  pot pace (`minCueTravel`). If the approach requires more speed to retain
-  spin, try the longer travel from `minStrokeTravel` unless cushion losses
-  already require that much energy. Stop is
-  offered only on a straight cut and lands at the contact point, as it
-  does earlier in the pattern. Its forward trace estimates scratch risk from
-  residual roll and does not move the intended landing. The route maximizes
-  `P(pot) x P(no scratch)`, tie-breaking toward the easiest shot type
-  (`FINAL_TYPE_ORDER`). Scratch is priced through the same `pocketRisk`
-  machinery as mid-rack scratch (a route whose trace enters a pocket is floored
-  at `SCRATCH_FLOOR`, not discarded). No object balls remain when the 9 is shot,
-  so the trace sees only cushions and pocket mouths. Called from `solver.ts`
-  `finalize`. Its `noScratch` multiplies the reported run-out probability.
-- `clearanceRisk`: deterministic penalty for a cue-ball path that threads
-  close past a ball it is not playing position for (the object-ball twin of
-  `pocketRisk`). The landing quadrature samples direction too coarsely to see
-  a centerline grazing a ball, so this prices the lane explicitly. Owns
-  `BLOCK_MARGIN` (daylight a lane needs to read as open) and `BLOCK_FLOOR`
-  (worst penalty at dead contact). Applied in the beam alongside `pocketRisk`.
-  `BLOCK_FLOOR` is intentionally gentle: this rides on `score`, so a heavy
-  multiplier can re-route the whole rack into longer follows to dodge one
-  near-miss. It is sized to break a genuine near-tie, not to override run-out
-  value. `clearanceRisk` and `pocketRisk` share two helpers: `rampPenalty`
-  (the floor-to-1 ramp) and `nearestApproach` (closest path approach to a
-  point, with an optional per-segment direction filter for pocket mouths).
+- `evaluateRoute` prices the joint outcome of a selected stroke. A seed
+  already includes an estimate for the opening pot. Replace that estimate
+  with the sampled result. On later balls the incoming distribution has
+  already priced the next pot. Apply only the extra pot loss from the
+  chosen stroke and the conditional position value. The Skill Profile
+  estimates clean delivery by action, sidespin and power separately from
+  variation within a delivered stroke. The score uses no extra factor for
+  pot pace, lane clearance, scratch proximity or travel spread.
+- `expectedNextPot` and `pocketRisk` support geometric comparisons of paths
+  without launching a stroke. Neither multiplies the Pattern score.
+- `finalSafetyRoute` compares the probability of potting the final ball
+  and keeping the cue ball on the table on the same stroke. It tries
+  reachable strokes at pot pace or the speed needed to preserve spin.
+  `FINAL_TYPE_ORDER` favors the simpler stroke when the difference is
+  below the sampling precision. The returned `noScratch` is conditional
+  on making the pot.
 
 The route search has a strict pass and a lenient fallback. Preserve that
 shape when tuning thresholds: strict keeps chosen landings consistent with
@@ -481,9 +485,9 @@ These parameters affect global pattern selection:
   zone memos remain separate from full solves and displayed windows. It checks
   final-shot safety but skips display-window resolution and explanations.
 - `solve`'s optional minimum score: generation's best completed pattern is
-  a lower bound worth improving. `POSITION_WEIGHT_SUM` accounts for the small
-  excess in rounded quadrature weights when bounding the remaining legs.
-  A beam whose score ceiling is entirely below the bound can stop early.
+  a lower bound worth improving. After the opening shot, each remaining
+  conditional factor is at most one. A beam entirely below the bound
+  can stop early.
   Calls without the bound keep the full search behavior.
 - `TYPE_RANK`: private complexity ordering by shot type.
 - `complexityDiscount`: sort-key-only tie-break for simpler routes.
@@ -495,13 +499,10 @@ These parameters affect global pattern selection:
   read the same zone the route was scored against instead of rebuilding it. In
   the same pass it remeasures zoneLen/entryDeg against that zone with the
   pocket actually chosen. This is the role it previously had as `remeasureZones`.
-- `finalize`: appends the last shot and asks `finalSafetyRoute` (route.ts) for
-  the final ball's safety Route (it has no next window), stamping its shot type,
-  path, and landing instead of a null pot-only shot. The route's `noScratch`
-  and pot-pace adjustment multiply into `Pattern.score`. A missing complete
-  final trace advances to the next beam candidate. If none has a valid finish,
-  the layout has no pattern. A 9 with only scratching routes collapses
-  the leg and generation rejects the layout on the score threshold.
+- `finalize` compares completed finishes. A one-ball solve considers all
+  pockets. An arrived ball uses the pocket already priced in each node.
+  The last shot contributes the remaining pot adjustment and conditional
+  scratch risk. Missing finishes drop out of the comparison.
 
 Only `score` is the reported run-out probability. `sortKey` is private and
 must remain a tie-break rather than a user-visible score.
@@ -589,7 +590,7 @@ but they affect how users reach and inspect solver decisions:
   parabola turns down and would walk a stopped ball backward, which caused an
   earlier "cue drifts back" artifact). A moving shot follows the entire
   path, even if it crosses its landing before the final rebound. A stop
-  stays at the ghost and skips the short path used to price scratch risk.
+  stays at the ghost and skips the short segment in the stored path.
   `DECEL` affects timing only. [src/main.ts](../src/main.ts)
   owns the rAF loop, rebuilds a bare Scene (planning overlays suppressed) at each
   frame's positions, and plays once. On completion it auto-advances one step to

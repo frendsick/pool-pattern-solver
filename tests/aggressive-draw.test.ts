@@ -11,9 +11,9 @@ import { vec, dist } from '../src/geometry';
 import { pocketById, POCKETS, Layout } from '../src/table';
 import { ShotType, shotGeometry } from '../src/shots';
 import { INTERMEDIATE, routeReliability } from '../src/skill';
-import { routeCandidates } from '../src/route';
-import { expectedNextPot, solve, solveFromCue } from '../src/solver';
-import { zoneContext } from '../src/zone';
+import { evaluateRoute, routeCandidates } from '../src/route';
+import { solve, solveFromCue } from '../src/solver';
+import { zoneContext, zoneValue } from '../src/zone';
 
 describe('a short draw is a reliable shot', () => {
   it('eases below ~1 m but draw stays the toughest type at any distance', () => {
@@ -43,9 +43,8 @@ describe('golden: easy short 8 ball, 9 far up-table (2026-06-12 round 10)', () =
     let best = { e: 0, landing: g.ghost };
     for (const c of routeCandidates(g, [ball9], targets, INTERMEDIATE, true)) {
       if (c.type !== type || c.rails !== 0) continue;
-      const e = expectedNextPot(g.ghost, c.dir, c.travel, type, c.rails, [ball9],
-        c.zc, INTERMEDIATE, g.dCueGhost, { g, pocket }, undefined, false, c.sidespin) *
-        c.ease * c.windowFactor;
+      const e = evaluateRoute(g, c, [ball9], INTERMEDIATE, true,
+        leave => zoneValue(leave, c.zc, INTERMEDIATE)).factor;
       if (e > best.e) best = { e, landing: c.landing };
     }
     return best;

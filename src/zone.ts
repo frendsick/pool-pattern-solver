@@ -289,7 +289,9 @@ function cachedOnwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfil
  * discounted near rails and by lack of onward control; 0 when the position
  * is infeasible (off table, overlapping, blocked, cut too thin).
  */
-export function zoneValue(c: Vec, z: ZoneContext, skill: SkillProfile): number {
+export function zoneValue(
+  c: Vec, z: ZoneContext, skill: SkillProfile, onward: 'discount' | 'require' = 'discount',
+): number {
   if (!z.ballPathClear) return 0;
   if (!onTable(c)) return 0;
   const dBall = dist(c, z.ball);
@@ -310,7 +312,13 @@ export function zoneValue(c: Vec, z: ZoneContext, skill: SkillProfile): number {
   const pot = potProbability(g, z.pocket, skill);
   if (pot <= 0) return 0;
   let v = pot * railComfort(c, g.cueDir) * ballComfort(dBall) * obstComfort * proximity(dBall);
-  if (z.next.length > 0 || z.nextValue) v *= cachedOnwardControl(g, z, skill);
+  if (z.next.length > 0 || z.nextValue) {
+    const control = cachedOnwardControl(g, z, skill);
+    // Keep dead ends out of sampled leaves. A viable exit pays its actual
+    // execution cost when the solver plays it on the next step.
+    if (!control) return 0;
+    if (onward === 'discount') v *= control;
+  }
   return v;
 }
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { vec, norm, dist, sub, scale, type Vec } from '../src/geometry';
-import { pocketById, Layout } from '../src/table';
+import { MAX_X, pocketById, Layout } from '../src/table';
 import { SIDESPINS, type Sidespin, shotGeometry, minCueTravel, strokeForRoute, tracePath, traceShot } from '../src/shots';
 import {
   directionSigma,
@@ -34,7 +34,14 @@ describe('sidespin cue-ball model', () => {
     expect(strokeForRoute(shot, 'follow', 0.625, tr.powerTravel, Infinity)).not.toBeNull();
     expect(strokeForRoute(shot, 'follow', 0.625, tr.powerTravel, INTERMEDIATE.hitMax)).toBeNull();
     const [first] = solveFromCue(withNine(nine), INTERMEDIATE, 0, start)!.shots;
-    expect(first).toMatchObject({ rails: 0, sidespin: 0 });
+    // A different rebound can still be playable. Check the actual stroke
+    // and the entire cue path for the route that replaces the power shot.
+    expect(first.pocket).toBe(g.pocket);
+    const chosen = traceShot(shot, first.type!, first.travel, [nine], { sidespin: first.sidespin });
+    expect(chosen.outcome).toBe('ok');
+    expect(chosen.end).toEqual(first.landing);
+    expect(strokeForRoute(shot, first.type!, first.sidespin, chosen.powerTravel, INTERMEDIATE.hitMax))
+      .toEqual(first.stroke);
   });
 
   it('rejects the former long-approach rebound that now hits the 9', () => {
@@ -44,15 +51,30 @@ describe('sidespin cue-ball model', () => {
     const tr = traceShot(shot, 'follow', 82.4, [nine], { sidespin: 0.25 });
     expect(tr).toMatchObject({ outcome: 'ball', rails: 1 });
     const [first] = solveFromCue(withNine(nine), INTERMEDIATE, 0, start)!.shots;
-    expect(first).toMatchObject({ rails: 0, sidespin: 0 });
+    expect(first).toMatchObject({ type: 'follow', rails: 1, sidespin: 0, pocket: g.pocket });
+    expect(first.travel).toBeLessThan(82.4);
+    expect(traceShot(shot, 'follow', first.travel, [nine]).outcome).toBe('ok');
+  });
+
+  it.each([
+    { nine: vec(73, 28), start: cue },
+    { nine: vec(74, 44), start: from(10) },
+    { nine: vec(74, 44), start: from(40) },
+  ])('keeps a natural one-rail follow to $nine from $start', ({ nine, start }) => {
+    const [first, last] = solveFromCue(withNine(nine), INTERMEDIATE, 0, start)!.shots;
+    expect(first).toMatchObject({ type: 'follow', rails: 1, sidespin: 0 });
+    expect(last.cutDeg).toBeLessThan(25);
   });
 
   it('chooses right spin over a playable natural follow off the same rail', () => {
-    const layout = withNine(vec(73, 28));
+    const layout = withNine(vec(72, 43));
     const natural = solveFromCue(layout, { ...INTERMEDIATE, sidespinReliability: 0 }, 0, cue)!;
     const pattern = solveFromCue(layout, INTERMEDIATE, 0, cue)!;
     expect(natural.shots[0]).toMatchObject({ type: 'follow', rails: 1, sidespin: 0 });
     expect(pattern.shots[0]).toMatchObject({ type: 'follow', rails: 1 });
+    for (const first of [natural.shots[0], pattern.shots[0]]) {
+      expect(Math.max(...first.path!.map(p => p.x))).toBeCloseTo(MAX_X);
+    }
     expect(pattern.shots[0].sidespin).toBeGreaterThan(0);
     expect(pattern.shots[0].pocket).toBe(natural.shots[0].pocket);
     expect(pattern.shots[1].pocket).toBe(natural.shots[1].pocket);
@@ -62,7 +84,7 @@ describe('sidespin cue-ball model', () => {
   });
 
   it('chooses less spin from farther back on the same cut line', () => {
-    const layout = withNine(vec(74, 44));
+    const layout = withNine(vec(72, 44));
     const play = (distance: number) => solveFromCue(layout, INTERMEDIATE, 0, from(distance))!.shots;
     const [near, nearNine] = play(10);
     const [far, farNine] = play(40);
@@ -85,10 +107,14 @@ describe('sidespin cue-ball model', () => {
       return zoneValue(cue, zone, skill);
     };
     expect(value(vec(42, 17), vec(33, 41))).toBe(0);
-    const nine = vec(73, 28);
-    const leave = solveFromCue(withNine(nine), INTERMEDIATE, 0, cue)!.shots[0].landing!;
-    expect(value(nine, leave, { ...INTERMEDIATE, sidespinReliability: 0 })).toBe(0);
-    expect(value(nine, leave)).toBeGreaterThan(0);
+    const natural = { ...INTERMEDIATE, sidespinReliability: 0 };
+    const leave = (nine: Vec) => solveFromCue(withNine(nine), INTERMEDIATE, 0, cue)!.shots[0].landing!;
+    const open = vec(73, 28);
+    expect(value(open, leave(open), natural)).toBeGreaterThan(0);
+    const nine = vec(72, 43);
+    const target = leave(nine);
+    expect(value(nine, target, natural)).toBe(0);
+    expect(value(nine, target)).toBeGreaterThan(0);
   });
 
   it('needs less power with running spin and more with reverse spin for the same travel', () => {

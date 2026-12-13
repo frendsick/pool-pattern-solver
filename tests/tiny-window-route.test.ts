@@ -69,6 +69,12 @@ describe('long route through a tiny position lobe', () => {
     // Pace can reduce ease below the stroke's base reliability.
     expect(route!.ease).toBeGreaterThan(0.6);
     expect(route!.ease).toBeLessThan(0.62);
-    expect(route!.windowFactor).toBeLessThan(0.5);
+    // The remaining width cost covers cushion variation alone.
+    expect(route!.windowFactor).toBeLessThan(1);
+    const consistentRails = { ...lowFollowSkill, railDirSigma: 0, sidespinRailDirSigma: 0 };
+    const exact = routeCandidates(g!, obstacles, targets, consistentRails, true)
+      .find(c => c.type === route!.type && c.travel === route!.travel &&
+        c.nextPocket === route!.nextPocket && c.sidespin === 0);
+    expect(exact?.windowFactor).toBe(1);
   });
 });

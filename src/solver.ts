@@ -18,9 +18,8 @@ import {
   ShotType,
   Sidespin,
   shotGeometry,
-  traceShot,
 } from './shots';
-import { SkillProfile, perturbSamples, potPaceFactor } from './skill';
+import { SkillProfile, potProbability } from './skill';
 import {
   ZoneContext,
   zoneBar,
@@ -30,11 +29,9 @@ import {
 import { ValueSurface, buildSurfaces, surfacesForLayout, zoneInputsForBall } from './value';
 import type { RouteLanding, SearchMode, ZoneTarget } from './route';
 import {
-  clearanceRisk,
-  expectedNextPot,
+  evaluateRoute,
   finalSafetyRoute,
   lineAngleDeg,
-  pocketRisk,
   routeCandidates,
   zoneTargets,
   WALK_STEP,
@@ -61,7 +58,7 @@ export interface PlannedShot {
   landing: Vec | null;
   rails: number;
   travel: number;
-  /** Expected pot probability of the NEXT shot over the landing spread. */
+  /** Expected safe position value conditional on potting this ball. */
   eNext: number | null;
   /**
    * What the chosen route can reach in the next zone (the best zone value
@@ -94,8 +91,6 @@ const EVAL_CAP = 130;
 const SCREEN_BEAM = 8;
 const SCREEN_EVAL_CAP = 32;
 const SCREEN_GRID_STEP = 5;
-// Rounded quadrature weights sum to slightly more than one.
-const POSITION_WEIGHT_SUM = perturbSamples(0, 0).reduce((sum, sample) => sum + sample.weight, 0);
 
 interface PendingShot {
   ball: Ball;
@@ -160,12 +155,14 @@ function alignBoost(entryDeg: number | null): number {
  * single reference would be transitive but shifts calibrated goldens, so the
  * pairwise band stays.
  */
+function compareScores(a: Pick<Node, 'score' | 'sortKey'>, b: Pick<Node, 'score' | 'sortKey'>) {
+  const scale = Math.max(a.score, b.score, 1e-9);
+  if (Math.abs(a.score - b.score) > 0.02 * scale) return b.score - a.score;
+  return b.sortKey - a.sortKey;
+}
+
 function sortChildren(children: Node[]): void {
-  children.sort((a, b) => {
-    const scale = Math.max(a.score, b.score, 1e-9);
-    if (Math.abs(a.score - b.score) > 0.02 * scale) return b.score - a.score;
-    return b.sortKey - a.sortKey;
-  });
+  children.sort(compareScores);
 }
 
 interface RouteCandidate extends RouteLanding {
@@ -206,49 +203,31 @@ function expandPass(
 
   const children: Node[] = [];
   for (const c of candidates.slice(0, mode !== 'full' ? SCREEN_EVAL_CAP : EVAL_CAP)) {
-    // P(reach the zone) compounds the landing spread (carom-direction
-    // sensitivity included: a natural-angle follow's carom is easy to
-    // direct, a long stun's or draw's is not) with the route's ease — type
-    // reliability, hit power at this cut, draw rail-room.
-    const intendedPath = traceShot(c.node.pending.g, c.type, c.travel, obstacles, {
-      maxRails: 4, sidespin: c.sidespin,
-    });
-    if (intendedPath.outcome !== 'ok') continue;
-    const curve = intendedPath.curve;
-    const e =
-      expectedNextPot(
-        c.node.pending.g.ghost, c.dir, c.travel, c.type, c.rails,
-        obstacles, c.zc, skill, c.node.pending.g.dCueGhost,
-        { g: c.node.pending.g, pocket: c.node.pending.pocket },
-        curve,
-        c.node.pending.fromHand,
-        c.sidespin,
-      ) * c.ease * c.windowFactor;
-    if (e <= 0.01) continue;
+    const p = c.node.pending;
+    const leaveValue = (leave: Vec) => zoneValue(leave, c.zc, skill, 'require');
+    const result = evaluateRoute(p.g, c, obstacles, skill, p.fromHand, leaveValue);
+    if (result.factor <= 0.01) continue;
     const gNext = shotGeometry(c.landing, nextBall.pos, c.nextPocket);
     if (!gNext) continue;
     // Pot-only: the next shot's reported pot % must not carry the onward gate.
     const potNext = zoneValue(c.landing, c.zcPot, skill);
     if (potNext <= 0) continue;
 
-    const risk =
-      pocketRisk(intendedPath.points) * clearanceRisk(intendedPath.points, laterPos);
-    const p = c.node.pending;
     const shot: PlannedShot = {
       ball: p.ball,
       pocket: p.pocket,
       cuePos: p.cuePos,
       ghost: p.g.ghost,
       cutDeg: (p.g.cut * 180) / Math.PI,
-      potProb: p.potProb * potPaceFactor(p.g, c.type, intendedPath.powerTravel, skill),
+      potProb: result.pot,
       type: c.type,
       stroke: c.stroke,
       sidespin: c.sidespin,
-      path: intendedPath.points,
+      path: c.path,
       landing: c.landing,
       rails: c.rails,
       travel: c.travel,
-      eNext: e,
+      eNext: result.position,
       windowRef: c.windowRef,
       zoneLen: c.zoneLen,
       entryDeg: c.entryDeg,
@@ -256,9 +235,9 @@ function expandPass(
       explanation: '',
     };
     children.push({
-      score: c.node.score * e * risk,
+      score: c.node.score * result.factor,
       sortKey:
-        c.node.sortKey * e * risk *
+        c.node.sortKey * result.factor *
         complexityDiscount(c.type, c.rails, c.travel) * alignBoost(c.entryDeg),
       done: [...c.node.done, shot],
       pending: {
@@ -356,15 +335,22 @@ function finalize(
   explainFirstAsHand = true,
   mode: SearchMode = 'full',
 ): Pattern | null {
+  // An arrived ball was priced for its planned pocket across the preceding
+  // leaves. Compare complete finishes without mixing two pockets' prices.
+  let best: (Pattern & { sortKey: number }) | null = null;
   for (const node of nodes) {
     const p = node.pending;
-    // The final ball has no next Position Window, so it gets a SAFETY Route: the
-    // pocket x shot type maximizing P(pot) x P(no scratch) at minimal natural
-    // travel (route.ts). Its scratch risk — an automatic loss, unaccounted for
-    // while the 9 was a null pot-only shot — folds into the reported run-out
-    // probability here, the same pocketRisk pricing every mid-rack route carries.
-    const safe = finalSafetyRoute(p.cuePos, p.ball.pos, skill);
+    if (!p.fromHand && best && node.score < best.score * 0.98) continue;
+    const safe = finalSafetyRoute(p.cuePos, p.ball.pos, skill, p.fromHand,
+      p.fromHand ? undefined : p.pocket);
     if (!safe) continue;
+    // A one-ball solve has no preceding landing distribution.
+    const soft = potProbability(safe.g, safe.pocket, skill);
+    const score = p.fromHand
+      ? safe.potProb * safe.noScratch
+      : node.score * Math.min(1, safe.potProb / soft) * safe.noScratch;
+    const sortKey = p.fromHand ? score : node.sortKey * score / node.score;
+    if (best && compareScores({ score, sortKey }, best) >= 0) continue;
     const last: PlannedShot = {
       ball: p.ball,
       cuePos: p.cuePos,
@@ -386,22 +372,21 @@ function finalize(
       rails: safe.rails,
       travel: safe.travel,
     };
-    const score = node.score * safe.noScratch *
-      potPaceFactor(safe.g, safe.type, safe.powerTravel, skill);
-    const shots = [...node.done, last];
-    if (mode !== 'full') return { shots, score };
-    resolveShotZones(shots, balls, firstBallIndex, skill, surfaces);
-    for (let i = 0; i < shots.length; i++) {
-      shots[i].explanation = explainShot(
-        shots[i],
-        shots[i + 1] ?? null,
-        i === 0 && explainFirstAsHand,
-        skill,
-      );
-    }
-    return { shots, score };
+    best = { shots: [...node.done, last], score, sortKey };
   }
-  return null;
+  if (!best) return null;
+  const { shots, score } = best;
+  if (mode !== 'full') return { shots, score };
+  resolveShotZones(shots, balls, firstBallIndex, skill, surfaces);
+  for (let i = 0; i < shots.length; i++) {
+    shots[i].explanation = explainShot(
+      shots[i],
+      shots[i + 1] ?? null,
+      i === 0 && explainFirstAsHand,
+      skill,
+    );
+  }
+  return { shots, score };
 }
 
 function fixedCueNodes(
@@ -521,8 +506,8 @@ function searchLayout(
   if (nodes.length === 0) return null;
   for (let k = 1; k < layout.balls.length; k++) {
     nodes = expandNodes(nodes, layout.balls, k, surfaces, skill, mode);
-    const remainingFactor = POSITION_WEIGHT_SUM ** (layout.balls.length - 1 - k);
-    if (nodes.length === 0 || nodes.every(node => node.score * remainingFactor < minimumScore)) return null;
+    // Each later leg is a conditional probability bounded by one.
+    if (nodes.length === 0 || nodes.every(node => node.score < minimumScore)) return null;
   }
   const pattern = finalize(nodes, layout.balls, 0, skill, surfaces, true, mode);
   return pattern && pattern.score >= minimumScore ? pattern : null;

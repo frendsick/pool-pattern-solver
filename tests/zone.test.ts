@@ -131,6 +131,7 @@ describe('position zone', () => {
     );
     const walled = zoneContext(ball, ts, blockers, nextZones);
     expect(zoneValue(cue, walled, INTERMEDIATE)).toBe(0);
+    expect(zoneValue(cue, walled, INTERMEDIATE, 'require')).toBe(0);
     // sanity: the pot itself is still on with the same obstacles
     const noNext = zoneContext(ball, ts, blockers);
     expect(zoneValue(cue, noNext, INTERMEDIATE)).toBeGreaterThan(0.2);

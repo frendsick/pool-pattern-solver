@@ -1,7 +1,7 @@
 // Route exploration (see CONTEXT.md: Route, Position Zone). Given a shot
 // geometry and zone targets, find and score landing candidates. The solver
-// (beam search) calls routeCandidates for fast pruning, then expectedNextPot
-// for the full landing-spread quadrature on the top candidates.
+// (beam search) calls routeCandidates for fast pruning, then evaluateRoute
+// for joint pot, scratch and position probabilities on the top candidates.
 
 import {
   Vec,
@@ -13,8 +13,9 @@ import {
   distPointSegment,
   angleBetween,
 } from './geometry';
+import { evaluateStroke } from './execution';
 import type { Stroke } from './stroke';
-import { Ball, Pocket, POCKETS, BALL_R } from './table';
+import { Ball, Pocket, POCKETS } from './table';
 import {
   ShotGeometry,
   MOVING_SHOTS,
@@ -28,9 +29,9 @@ import {
   strokeForRoute,
   isStraight,
   shotGeometry,
+  hitDistance,
   tracePath,
   traceShot,
-  objectTravel,
   CaromCurve,
   caromLocus,
 } from './shots';
@@ -41,6 +42,9 @@ import {
   directionSigma,
   perturbSamples,
   potProbability,
+  powerFactor,
+  routeReliability,
+  sidespinReliability,
   routeEase,
   walkExit,
   exitLine,
@@ -80,16 +84,7 @@ const WINDOW_WIDTH_SIGMAS = 3;
  */
 const LANDING_RAIL_INSET = RAIL_MARGIN + 1;
 
-/**
- * Routes that skim a pocket mouth risk a scratch that the clean trace does
- * not see: penalize passes within SCRATCH_MARGIN of the capture radius.
- * Only passes ARRIVING within the pocket's acceptance cone count — the jaws
- * funnel a ball heading into the mouth, but a pass beyond the acceptance
- * angle (e.g. a rebound off the cushion just beside a side pocket) meets
- * cushion-backed facings and stays on the table; the residual chance of the
- * perturbed path entering the mouth itself is already priced by the
- * quadrature's scratch traces.
- */
+// Reference values for comparing nominal paths beside a pocket mouth.
 const SCRATCH_MARGIN = 4;
 const SCRATCH_FLOOR = 0.35;
 
@@ -128,6 +123,8 @@ export function zoneTargets(
 
 /** A scored landing candidate returned by routeCandidates. */
 export interface RouteLanding {
+  path: Vec[];
+  powerTravel: number;
   stroke: Stroke;
   zc: ZoneContext;
   zcPot: ZoneContext;
@@ -147,17 +144,9 @@ export interface RouteLanding {
    * the proxy used for cross-node sorting.
    */
   merit: number;
-  /**
-   * Route ease at the chosen travel: type reliability x hit-power price x
-   * draw rail-room. Multiplies the landing-spread expectation into e.
-   */
+  /** Used to shortlist candidates before sampling. */
   ease: number;
-  /**
-   * Control margin from the length of the path that stays inside the next
-   * window relative to the route's speed spread. Used in the final position
-   * expectation so a short crossing of a zone is not scored like a long run
-   * through it.
-   */
+  /** Reliability of the table rebound, independent of stroke noise. */
   windowFactor: number;
 }
 
@@ -343,16 +332,16 @@ function localWindowWidth(
 function widthControlFactor(
   width: number,
   travel: number,
-  type: ShotType,
   sidespin: Sidespin,
   rails: number,
-  g: ShotGeometry,
   skill: SkillProfile,
 ): number {
   if (rails < 2) return 1;
-  const lateralSigma = travel * Math.sin(
-    directionSigma(type, rails, skill, g.dCueGhost, undefined, false, sidespin),
-  );
+  // Only the uncertainty in how the table plays remains after tracing
+  // launch errors. A narrow lobe can be sensitive to the second cushion.
+  const railSigma = skill.railDirSigma + skill.sidespinRailDirSigma * Math.abs(sidespin) / MODERATE_SIDESPIN;
+  if (!railSigma) return 1;
+  const lateralSigma = travel * Math.sin(rails * railSigma);
   const required = WINDOW_WIDTH_SIGMAS * Math.max(1, lateralSigma);
   return Math.min(1, Math.sqrt(width / required));
 }
@@ -398,7 +387,7 @@ export function lineAngleDeg(pathDir: Vec, zc: ZoneContext): number {
 /**
  * Worst-case penalty for a hazard the clean trace cannot see: full strength
  * (down to `floor`) at dead contact, ramping linearly back to 1 (no effect)
- * once the edge gap reaches `margin`. Shared by clearanceRisk and pocketRisk.
+ * once the edge gap reaches `margin`. Used by the nominal path diagnostic.
  */
 function rampPenalty(clear: number, margin: number, floor: number): number {
   if (clear >= margin) return 1;
@@ -425,49 +414,7 @@ function nearestApproach(
   return d;
 }
 
-/**
- * Edge clearance (inches) below which the cue ball's lane past a NON-target
- * ball counts as blocked, and the worst-case penalty at dead contact.
- *
- * A route that threads close past a ball it is not playing for is risky in a
- * way the landing-spread quadrature cannot resolve: that quadrature samples
- * the departure direction only at 0 and +/-1.732 sigma, so a centerline that
- * grazes a ball at near-zero clearance still scores as a clean miss for all
- * the probability mass between the nodes, while in reality much of it clips
- * the ball — wrecking the planned position and disturbing a ball not yet
- * played. This is the object-ball twin of pocketRisk (a collision the clean
- * trace does not see). BLOCK_MARGIN asks for a ball-radius of daylight past
- * the surface (center-to-center >= 3R) before the lane reads as open; a tight
- * but real lane (a follow that passes a rail's width clear) is left alone.
- *
- * BLOCK_FLOOR is deliberately gentle. This penalty rides on `score` (the
- * run-out probability), so it competes head-to-head with the route economics
- * that drive "keep it simple" — and a heavy multiplier does not just reject
- * the threaded route, it can re-route the WHOLE rack into longer follows to
- * dodge one near-miss (seed 775832494: a 0.5 floor turned a 4" stop-in into a
- * 38" one-rail follow because a later draw skimmed the 7). A graze is a glance,
- * not a scratch, so the worst case costs only a few percent — enough to break
- * a genuine near-tie (seed 1147167, where the open line was within ~3% of the
- * blocked one) without overriding a real difference in run-out value.
- */
-const BLOCK_MARGIN = BALL_R;
-const BLOCK_FLOOR = 0.93;
-
-/**
- * Penalty for a cue-ball path that threads close past balls it is not playing
- * position for (`later` excludes the next/target ball — coming near that one
- * is the route's whole point, and its landing clearance is gated by the zone).
- * Worst grazed ball decides; no effect once every lane is open by BLOCK_MARGIN.
- */
-export function clearanceRisk(path: Vec[], later: Vec[]): number {
-  let worst = 1;
-  for (const ball of later) {
-    const clear = nearestApproach(path, ball) - 2 * BALL_R;
-    worst = Math.min(worst, rampPenalty(clear, BLOCK_MARGIN, BLOCK_FLOOR));
-  }
-  return worst;
-}
-
+/** Nominal path diagnostic. Sampled scratches already count in the score. */
 export function pocketRisk(path: Vec[]): number {
   let worst = 1;
   for (const p of POCKETS) {
@@ -487,7 +434,7 @@ export interface FinalRoute {
   type: ShotType;
   sidespin: Sidespin;
   potProb: number;
-  /** P(no scratch) priced by pocketRisk over the traced cue path. */
+  /** P(no scratch | pot) from the strokes that made the ball. */
   noScratch: number;
   path: Vec[];
   landing: Vec;
@@ -499,7 +446,7 @@ export interface FinalRoute {
 
 /**
  * Shot types tried for the final ball, easiest first — so a tie in
- * P(pot) x P(no scratch) resolves toward the simpler stroke. The stop shot is
+ * P(pot) x P(no scratch | pot) resolves toward the simpler stroke. The stop shot is
  * only offered on a straight cut. Other cuts retain tangent motion.
  */
 const FINAL_TYPE_ORDER: ShotType[] = ['stop', ...MOVING_SHOTS];
@@ -509,13 +456,10 @@ const FINAL_TYPE_ORDER: ShotType[] = ['stop', ...MOVING_SHOTS];
  * its Route is chosen for SAFETY: from the fixed arrival cue position, enumerate
  * every open pocket x shot type at minimal natural travel (a soft, position-free
  * stroke — pot it and don't sell out), trace the cue path, and pick the route
- * maximizing P(pot) x P(no scratch), tie-breaking toward the easiest shot type.
+ * maximizing P(pot) x P(no scratch | pot), tie-breaking toward the easiest shot type.
  *
- * Scratch is priced through the SAME pocketRisk machinery as mid-rack scratch
- * (probabilistic, not a hard binary reject): a route whose trace runs straight
- * into a pocket is floored at SCRATCH_FLOOR rather than discarded, so a 9 whose
- * every pocket only scratches collapses this leg on score — and generation
- * rejects that layout the same way it rejects one with no complete Pattern.
+ * Evaluate the finish from the same stroke samples as a position Route.
+ * An intended scratch can still have successful deviations.
  *
  * No object balls remain when the 9 is shot, so the trace sees only cushions
  * and pocket mouths (obstacles = []). Returns null only if no pocket is
@@ -525,11 +469,14 @@ export function finalSafetyRoute(
   cue: Vec,
   ballPos: Vec,
   skill: SkillProfile,
+  fromHand = false,
+  intended?: Pocket,
 ): FinalRoute | null {
   let best: FinalRoute | null = null;
   let bestScore = -1;
   let bestRank = Infinity;
   for (const pocket of POCKETS) {
+    if (intended && pocket.id !== intended.id) continue;
     const g = shotGeometry(cue, ballPos, pocket);
     if (!g) continue;
     const potProb = potProbability(g, pocket, skill);
@@ -540,8 +487,7 @@ export function finalSafetyRoute(
       let travel: number;
       if (type === 'stop') {
         if (!stoppable) continue;
-        // The cue stays put; a short stub down the aim line prices the
-        // follow-in scratch (an under-killed stop creeps toward the pocket).
+        // Draw a short stub. The sampled strokes determine follow-in risk.
         travel = 0.5;
       } else {
         const d = departureDir(g, type);
@@ -561,12 +507,14 @@ export function finalSafetyRoute(
       const powerTravel = tr.outcome === 'scratch' ? Math.max(tr.powerTravel, travel) : tr.powerTravel;
       const stroke = strokeForRoute(g, type, 0, powerTravel, skill.hitMax);
       if (!stroke) continue;
-      const noScratch = tr.outcome === 'scratch' ? SCRATCH_FLOOR : pocketRisk(tr.points);
-      const pacedPot = potProbability(g, pocket, skill, objectTravel(g, type, powerTravel));
-      const score = pacedPot * noScratch;
-      if (score > bestScore + 1e-9 || (score > bestScore - 1e-9 && rank < bestRank)) {
+      const { pot, safe } = evaluateStroke(g, type, 0, stroke, [], skill, fromHand);
+      if (pot <= 0) continue;
+      const noScratch = safe / pot;
+      const score = safe;
+      // Ignore differences below a tenth of a percentage point in the sampled finish.
+      if (score > bestScore + 0.001 || (score > bestScore - 0.001 && rank < bestRank)) {
         best = {
-          pocket, g, type, stroke, sidespin: 0, potProb: pacedPot, noScratch,
+          pocket, g, type, stroke, sidespin: 0, potProb: pot, noScratch,
           path: tr.points, landing: type === 'stop' ? g.ghost : tr.end, travel, rails: tr.rails,
           powerTravel,
         };
@@ -579,9 +527,29 @@ export function finalSafetyRoute(
 }
 
 /**
- * Expected pot probability of the next shot over the landing distribution of
- * this route — the Position Zone factor of the score.
+ * The pending ball already has a soft-pot estimate from the seed or the
+ * previous leave distribution. Replace that estimate on an exact placement.
+ * For an arrived ball, apply only the additional loss from this stroke.
+ * In either case the same sample must make the ball and leave position.
  */
+export function evaluateRoute(
+  g: ShotGeometry, route: RouteLanding, obstacles: Vec[], skill: SkillProfile,
+  fromHand: boolean, leaveValue: (leave: Vec) => number,
+) {
+  const { pot, joint } = evaluateStroke(g, route.type, route.sidespin, route.stroke,
+    obstacles, skill, fromHand, leaveValue);
+  const soft = potProbability(g, g.pocket, skill);
+  const prior = fromHand ? soft : Math.max(soft, pot);
+  // The bounded tip samples assume clean delivery. Keep the chance of
+  // failing to deliver the action or power, and independent table variation.
+  const delivery = routeReliability(route.type, g.dCueGhost, skill) *
+    sidespinReliability(route.sidespin, g.dCueGhost, skill) *
+    powerFactor(hitDistance(g, route.type, route.powerTravel), skill);
+  const value = joint * delivery * route.windowFactor;
+  return { pot, position: pot ? value / pot : 0, factor: prior ? value / prior : 0 };
+}
+
+/** Geometric comparison for hypothetical paths without a known stroke. */
 export function expectedNextPot(
   start: Vec,
   baseDir: Vec,
@@ -709,7 +677,7 @@ export function routeCandidates(
         out.push({
           zc, zcPot, nextPocket: pocket,
           type: 'stop', stroke: stop, sidespin: 0, dir: g.aim, travel: 0.5, rails: 0,
-          landing, windowRef: v, zoneLen: null, entryDeg: null,
+          path: [landing], powerTravel: 0, landing, windowRef: v, zoneLen: null, entryDeg: null,
           merit: eff,
           ease: stopEase,
           windowFactor: 1,
@@ -741,16 +709,10 @@ export function routeCandidates(
         const sigS = distanceSigma(type, sTarget, rails, skill, g.dCueGhost);
         const stayFactor = Math.min(1, ivLen / (3 * sigS));
         const rawWidthBar = Math.min(1, bar / baseEase);
-        const widthFactor = widthControlFactor(
+        const windowFactor = widthControlFactor(
           localWindowWidth(tr.end, tr.dirAt, zc, skill, rawWidthBar),
-          sTarget,
-          type,
-          sidespin,
-          rails,
-          g,
-          skill,
+          sTarget, sidespin, rails, skill,
         );
-        const windowFactor = Math.sqrt(stayFactor) * widthFactor;
         const simpleFactor = redundantLongFollowFactor(
           type,
           rails,
@@ -763,7 +725,7 @@ export function routeCandidates(
         out.push({
           zc, zcPot, nextPocket: pocket,
           type, stroke, sidespin, dir, travel: sTarget, rails,
-          landing: tr.end,
+          path: tr.points, powerTravel: tr.powerTravel, landing: tr.end,
           windowRef: Math.min(iv.peakV, v / ZONE_RELATIVE),
           zoneLen: ivLen,
           entryDeg: lineAngleDeg(iv.entryDir, zc),

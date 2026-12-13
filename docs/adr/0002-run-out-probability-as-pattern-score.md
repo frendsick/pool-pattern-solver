@@ -7,3 +7,16 @@ A pattern is scored under a fixed intermediate Skill Profile as P(pot | cut angl
 - Tuning means calibrating probability curves in the Skill Profile, not rebalancing weights. Disagreements with the solver's choice are resolved by asking "is that probability estimate realistic?"
 - A skill slider later is purely a Skill Profile swap. The scoring code does not change.
 - One deliberate impurity: near-tied patterns (within 2% relative score) are ranked with a tiny complexity discount for shot type, rails, and travel ("keep it simple", Dr. Dave #1), because easy layouts saturate every option near 100% and pure probability cannot break the tie. Outside that band, the higher probability wins. The discount affects ranking only. The reported Run-out Probability stays pure.
+
+## Amendment for [#52](https://github.com/frendsick/pool-pattern-solver/issues/52)
+
+A soft draw can lose backspin before contact. Changing only the distance
+after contact misses the resulting change in direction. Sample the launch
+instead. Each stroke contributes its own pot probability and the position
+value of its own leave. The final ball uses the probability of making the
+pot and avoiding a scratch together.
+
+The beam still follows the intended path. Keep the clean stroke and table
+response estimates separate from the sampled errors. Applying the old
+travel, pot pace, scratch and clearance factors again would count errors
+already present in the samples.

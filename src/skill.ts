@@ -15,7 +15,6 @@ import {
   contactRoll,
   shotPower,
   POCKET_PACE,
-  objectTravel,
   caromCurve,
   tracePathAtPower,
   tracePath,
@@ -48,6 +47,11 @@ export interface SkillProfile {
   cutGrowth: number;
   /** Max cue-to-ball distance for cuts beyond comfortCut, inches. */
   thinCutMaxDist: number;
+  /** Relative standard deviation of cue-ball launch speed. */
+  launchSpeedSigma: Record<ShotType, number>;
+  /** Standard deviations of vertical and horizontal tip placement, in ball radii. */
+  tipHeightSigma: number;
+  tipSideSigma: number;
   /** Relative speed (travel distance) error per shot type. */
   speedSigma: Record<ShotType, number>;
   /**
@@ -156,6 +160,10 @@ export const INTERMEDIATE: SkillProfile = {
   cutSweetMax: deg(30),
   cutGrowth: 1.6, // x1.5 effective aim noise at 48 deg, x1.84 at 60 deg
   thinCutMaxDist: 39.4, // 1 m
+  // Initial estimates for the intermediate player, pending measured stroke data.
+  launchSpeedSigma: { stop: 0.02, follow: 0.035, runThrough: 0.025, lowTouch: 0.028, stun: 0.025, draw: 0.035 },
+  tipHeightSigma: 0.018,
+  tipSideSigma: 0.025,
   speedSigma: { stop: 0.04, follow: 0.1, runThrough: 0.13, lowTouch: 0.11, stun: 0.13, draw: 0.18 },
   speedSigmaFloor: { stop: 1, follow: 3, runThrough: 3.5, lowTouch: 3.5, stun: 3.5, draw: 4 },
   dirSigma: {
@@ -235,25 +243,41 @@ export function potProbability(
   return potAtPace(g, pocket, skill)(objectRollout);
 }
 
-// Reuse the aim distribution and pocket geometry across the speeds of one shot.
-function potAtPace(g: ShotGeometry, pocket: Pocket, skill: SkillProfile) {
-  if (g.cut >= skill.maxCut) return () => 0;
-  if (g.cut >= skill.comfortCut && g.dCueGhost > skill.thinCutMaxDist) return () => 0;
-  const dev = approachDeviation(g.aim, pocket);
-  if (dev >= effectiveAcceptance(pocket, g.dBallPocket)) return () => 0;
-  const width = pocket.halfWidth * Math.pow(Math.cos(dev), 0.7);
-  const amplification = Math.max(g.dCueGhost, 2 * BALL_R) / (2 * BALL_R * Math.cos(g.cut));
-  // Cuts past the sweet spot (~30 deg) get gradually harder beyond what the
-  // geometric 1/cos amplification gives: contact-point precision drops off.
+/** Aim noise before the contact geometry amplifies the error. */
+export function aimError(g: ShotGeometry, skill: SkillProfile) {
   const cutEase = 1 + skill.cutGrowth * Math.max(0, g.cut - skill.cutSweetMax);
-  const obSigma = Math.hypot(skill.aimSigma * amplification * cutEase, skill.throwSigma);
+  return skill.aimSigma * cutEase;
+}
+
+/** Angular margin of the intended pocket at a given object-ball roll-out. */
+export function pocketMargin(g: ShotGeometry, pocket: Pocket, skill: SkillProfile) {
+  if (g.cut >= skill.maxCut) return null;
+  if (g.cut >= skill.comfortCut && g.dCueGhost > skill.thinCutMaxDist) return null;
+  const dev = approachDeviation(g.aim, pocket);
+  if (dev >= effectiveAcceptance(pocket, g.dBallPocket)) return null;
+  const width = pocket.halfWidth * Math.pow(Math.cos(dev), 0.7);
   return (rollout: number) => {
     const pace = Math.max(1, rollout / (g.dBallPocket * POCKET_PACE));
     // The jaw margin is approximate until table-specific measurements are available.
     const paceWidth = FAST_POCKET_WIDTH + (1 - FAST_POCKET_WIDTH) / Math.sqrt(pace);
-    const allowedObError = Math.atan(width * paceWidth / Math.max(g.dBallPocket, 2 * BALL_R));
-    return erf(allowedObError / (obSigma * Math.SQRT2));
+    return Math.atan(width * paceWidth / Math.max(g.dBallPocket, 2 * BALL_R));
   };
+}
+
+/** Probability of reaching the mouth after independent object-ball direction noise. */
+export function potWithThrow(left: number, right: number, error: number, throwSigma: number) {
+  if (!throwSigma) return error <= left && error >= -right ? 1 : 0;
+  const scale = throwSigma * Math.SQRT2;
+  return (erf((left - error) / scale) + erf((right + error) / scale)) / 2;
+}
+
+// Reuse the aim distribution and pocket geometry across the speeds of one shot.
+function potAtPace(g: ShotGeometry, pocket: Pocket, skill: SkillProfile) {
+  const margin = pocketMargin(g, pocket, skill);
+  if (!margin) return () => 0;
+  const amplification = Math.max(g.dCueGhost, 2 * BALL_R) / (2 * BALL_R * Math.cos(g.cut));
+  const obSigma = Math.hypot(aimError(g, skill) * amplification, skill.throwSigma);
+  return (rollout: number) => erf(margin(rollout) / (obSigma * Math.SQRT2));
 }
 
 /**
@@ -412,15 +436,6 @@ function exitEase(g: ShotGeometry, type: ShotType, sidespin: Sidespin, skill: Sk
     return reliability * powerFactor(hit, skill) * (pot(power.objectRollout(hit)) / soft);
   };
   return { price, min: Math.max(power.minTravel, power.share * minHit), max: power.share * maxHit, power };
-}
-
-/** Adjust the pot already priced at pocket pace to the route's actual hit. */
-export function potPaceFactor(
-  g: ShotGeometry, type: ShotType, powerTravel: number, skill: SkillProfile,
-): number {
-  const pot = potAtPace(g, g.pocket, skill);
-  const soft = pot(g.dBallPocket * POCKET_PACE);
-  return soft > 0 ? pot(objectTravel(g, type, powerTravel)) / soft : 0;
 }
 
 export interface ExitStep {
