@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { vec } from '../src/geometry';
 import { MIN_X, MAX_X, MIN_Y, MAX_Y, POCKETS } from '../src/table';
-import { INTERMEDIATE } from '../src/skill';
+import { INTERMEDIATE, SKILL_PROFILES } from '../src/skill';
 import { zoneContext, zoneValue } from '../src/zone';
-import { buildSurfaces, gateFor } from '../src/value';
+import { buildSurfaces, gateFor, surfacesForLayout } from '../src/value';
 import { rollingEnergy } from '../src/stroke';
 import { solve } from '../src/solver';
 
@@ -23,6 +23,17 @@ describe('backward value surfaces', () => {
     expect(surfaces[2]).not.toBeNull();
     // The 9 sits in the open: pottable from somewhere near every pocket.
     expect(surfaces[2]!.peak).toBeGreaterThan(0.8);
+  });
+
+  it('refreshes both the pot and onward values when the same Layout changes profile', () => {
+    const layout = { seed: 0, balls };
+    const original = surfacesForLayout(layout, INTERMEDIATE);
+    const professional = surfacesForLayout(layout, SKILL_PROFILES.professional);
+    const restored = surfacesForLayout(layout, INTERMEDIATE);
+    for (const index of [1, 2]) {
+      expect(professional[index]!.grid).not.toEqual(original[index]!.grid);
+      expect(restored[index]!.grid).toEqual(original[index]!.grid);
+    }
   });
 
   it('normalizes each surface to its own peak', () => {

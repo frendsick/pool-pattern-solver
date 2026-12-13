@@ -30,7 +30,7 @@ diagrams.
 The runtime flow is:
 
 1. [src/main.ts](../src/main.ts) reads the URL hash, selected ball count, and
-   fixed skill profile.
+   selected Skill Profile.
 2. [src/generator.worker.ts](../src/generator.worker.ts) runs
    [src/generator.ts](../src/generator.ts) off the main thread. It
    samples object-ball layouts and calls the solver. Larger layouts are
@@ -60,10 +60,11 @@ The runtime flow is:
    overview, and each shot. [src/render.ts](../src/render.ts) renders pure
    SVG.
 
-The fixed profile used by the app is exported from
-[src/skill.ts](../src/skill.ts) and imported by [src/main.ts](../src/main.ts).
-The solver APIs accept a `SkillProfile`, so future skill sliders should be
-profile swaps rather than conditional logic scattered through the solver.
+When the player changes the Skill Profile, the worker solves the current
+Layout again. It rebuilds the backward values, then reapplies any cue
+placements in shot order. The app keeps the previous profile and Pattern
+if the new solve fails. A new Layout uses the selected profile for both
+generation and solving.
 
 ## Solver Model
 
@@ -111,8 +112,11 @@ names and ownership current, but keep actual defaults in source only.
 
 ### Player Skill Profile
 
-Authoritative source: `SkillProfile` and `INTERMEDIATE` in
-[src/skill.ts](../src/skill.ts).
+[src/skill.ts](../src/skill.ts) defines `SkillProfile` and maps the three
+level names to profiles in `SKILL_PROFILES`. `calibratedProfile` scales
+player errors relative to `INTERMEDIATE`. See the [calibration notes](./skill-profiles.md)
+for the measurements and assumptions. Use the [Pattern benchmark](./pattern-benchmark.md)
+to compare Route choices on fixed Layouts independently of those estimates.
 
 These fields define the assumed player and affect pot probabilities, route
 reliability, landing spread, and zone feasibility:
@@ -441,7 +445,9 @@ These parameters and formulas control the backward pass from the last ball:
   peak. Screening supplies a coarser pitch and does not populate the full
   solver's per-layout cache.
 - `gateFor`: selects the surface used to gate the previous ball's zone.
-- `surfacesForLayout`: per-layout cache shared by solver and renderer.
+- `surfacesForLayout` shares grids between the solver and renderer only
+  while both the Layout and Skill Profile match. `restoreSurfaces` associates
+  the worker grids with the selected profile on the main thread.
 - `zoneInputsForBall`: the single source of the rule "a ball's Position Zone
   uses obstacles = the balls after it and gate = the next ball's value
   surface". Read by the backward pass, the ball-in-hand seeds, the route
@@ -637,19 +643,23 @@ These parameters do not usually change the solver's choice for a fixed layout,
 but they affect how users reach and inspect solver decisions:
 
 - [src/main.ts](../src/main.ts): `MIN_BALLS`, `MAX_BALLS`, `DEFAULT_BALLS`,
-  URL hash parsing, step navigation, the selected fixed skill profile, and
+  URL hash parsing, step navigation, the selected Skill Profile, and
   opening Ball in Hand interaction. The first-look layout accepts a click/tap
   as an exact player-placed Ball in Hand without revealing the Pattern.
   Reveal opens the first shot. Ball buttons select shots directly, All shows
   the overview, and Hide conceals the Pattern again. The buttons beside Play
   select the previous or next ball without animation. Once the opening cue is
   visible, dragging it adjusts that exact opening
-  placement and re-solves the active Pattern on release. The opening placement
-  path stays in `main.ts`: validate the cue with `legalCuePosition`, then call
-  `solveFromCue(..., 0, cue)`. Failed opening placements are non-destructive:
-  they keep the current Pattern and step, with a short failure caption.
-  Later cue drags clamp to the previous shot's Position Window, preview the
-  current leg, and re-solve only the remaining shots on release.
+  placement and re-solves the active Pattern on release. The app checks
+  `legalCuePosition` before accepting an opening placement. Later cue drags
+  clamp to the previous shot's Position Window and preview the current leg.
+  The hash tracks which profile generated the balls separately from the
+  selected profile because the acceptance test depends on the player.
+- [src/generation.ts](../src/generation.ts) solves from each exact cue
+  placement with `solveFromCue`. Earlier shots remain as history. During a
+  profile change, each Alternative Leave must still be inside the new
+  Position Window. A failed opening placement or profile switch keeps
+  the current Pattern and step and shows a short failure caption.
 - [src/scene.ts](../src/scene.ts): step semantics, zone display radius,
   primary-zone cap from `windowRef`, and second-choice pocket expansion. Reads
   the resolved `PlannedShot.zone` (and its own obstacles/gate for the alternate

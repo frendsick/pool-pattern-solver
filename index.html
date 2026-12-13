@@ -29,8 +29,17 @@
     </svg>
     <main id="app">
       <header>
-        <h1><span class="logo" aria-hidden="true"><b>9</b></span> Pattern Solver</h1>
-        <label class="ball-count">
+        <h1><span class="logo" aria-hidden="true"><b>9</b></span> <span>Pattern Solver</span></h1>
+        <label>
+          <span>Skill profile</span>
+          <select id="skill" title="Solve this layout for a different skill profile">
+            <option value="intermediate">Intermediate</option>
+            <option value="advanced">Advanced</option>
+            <option value="professional">Professional</option>
+          </select>
+          <svg aria-hidden="true"><use href="#down"/></svg>
+        </label>
+        <label>
           <span>Total balls</span>
           <select id="ballCount" title="Number of object balls in the starting layout">
             <option>2</option>
