@@ -20,3 +20,17 @@ The beam still follows the intended path. Keep the clean stroke and table
 response estimates separate from the sampled errors. Applying the old
 travel, pot pace, scratch and clearance factors again would count errors
 already present in the samples.
+
+## Amendment for [#53](https://github.com/frendsick/pool-pattern-solver/issues/53)
+
+The player sees where the cue ball stops before choosing the next shot.
+Compare pockets and onward Routes at each sampled leave. Measure the
+change in the best available continuation relative to the planned
+landing. Keep the pot price of the planned pocket at that landing.
+Otherwise a different, easier pocket could pay for the harder shot
+the beam actually plays.
+
+On the 9 each sample already includes the pot and scratch risk. Use the
+finish at the intended landing for the diagram. Simulated arrivals keep
+ordinary uncertainty. A player-selected [Alternative Leave](./0005-cue-ball-drag-continuation.md)
+still gives exact placement for its first shot.

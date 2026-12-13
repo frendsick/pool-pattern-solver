@@ -10,6 +10,7 @@ import {
   scale,
   norm,
   rotate,
+  dist,
   distPointSegment,
   angleBetween,
 } from './geometry';
@@ -56,6 +57,8 @@ import {
   ZONE_RELATIVE,
   RAIL_MARGIN,
   railExcluded,
+  positionComfort,
+  recoveryControl,
   zoneContext,
   zoneGhost,
   zonePeak,
@@ -436,6 +439,8 @@ export interface FinalRoute {
   potProb: number;
   /** P(no scratch | pot) from the strokes that made the ball. */
   noScratch: number;
+  /** Joint pot and scratch avoidance including the cost of the cue position. */
+  value: number;
   path: Vec[];
   landing: Vec;
   travel: number;
@@ -481,6 +486,8 @@ export function finalSafetyRoute(
     if (!g) continue;
     const potProb = potProbability(g, pocket, skill);
     if (potProb <= 0) continue;
+    const comfort = fromHand ? 1 : positionComfort(cue, g.cueDir, dist(cue, ballPos));
+    if (!comfort) continue;
     const stoppable = isStraight(g);
     for (let rank = 0; rank < FINAL_TYPE_ORDER.length; rank++) {
       const type = FINAL_TYPE_ORDER[rank];
@@ -510,11 +517,11 @@ export function finalSafetyRoute(
       const { pot, safe } = evaluateStroke(g, type, 0, stroke, [], skill, fromHand);
       if (pot <= 0) continue;
       const noScratch = safe / pot;
-      const score = safe;
+      const score = comfort * safe;
       // Ignore differences below a tenth of a percentage point in the sampled finish.
       if (score > bestScore + 0.001 || (score > bestScore - 0.001 && rank < bestRank)) {
         best = {
-          pocket, g, type, stroke, sidespin: 0, potProb: pot, noScratch,
+          pocket, g, type, stroke, sidespin: 0, potProb: pot, noScratch, value: score,
           path: tr.points, landing: type === 'stop' ? g.ghost : tr.end, travel, rails: tr.rails,
           powerTravel,
         };
@@ -524,6 +531,33 @@ export function finalSafetyRoute(
     }
   }
   return best;
+}
+
+/**
+ * An arrival can change both the pocket and the Route to the following ball.
+ * Choose the best pot and onward control together before comparing leaves.
+ * The next expansion still plays the planned pocket, so anchor the estimate
+ * there to its pot price. The beam then prices the actual onward stroke once.
+ */
+export function recoveryValue(
+  landing: Vec, intended: ZoneContext, targets: ZoneTarget[], skill: SkillProfile,
+): (leave: Vec) => number {
+  if (!intended.obstacles.length) {
+    return leave => finalSafetyRoute(leave, intended.ball, skill)?.value ?? 0;
+  }
+  function bestContinuation(leave: Vec) {
+    let best = 0;
+    for (const { zc, zcPot } of targets) {
+      const pot = zoneValue(leave, zcPot, skill);
+      if (pot <= best) continue;
+      best = Math.max(best, pot * recoveryControl(leave, zc, skill));
+    }
+    return best;
+  }
+  const reference = bestContinuation(landing);
+  const plannedPot = zoneValue(landing, intended, skill, 'require');
+  const scale = reference > 0 ? plannedPot / reference : 0;
+  return leave => Math.min(1, scale * bestContinuation(leave));
 }
 
 /**

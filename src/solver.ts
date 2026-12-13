@@ -32,6 +32,7 @@ import {
   evaluateRoute,
   finalSafetyRoute,
   lineAngleDeg,
+  recoveryValue,
   routeCandidates,
   zoneTargets,
   WALK_STEP,
@@ -74,8 +75,7 @@ export interface PlannedShot {
   /**
    * The Position Zone this shot is playing for: the chosen-pocket zone of the
    * following ball, gated for the rest of the rack. Resolved once in finalize
-   * and read by the renderer and the explanation, so the drawn window is
-   * exactly the one the route was scored against. null for the final ball.
+   * and shared by the renderer and explanation. Null for the final ball.
    */
   zone: ZoneContext | null;
   explanation: string;
@@ -204,7 +204,9 @@ function expandPass(
   const children: Node[] = [];
   for (const c of candidates.slice(0, mode !== 'full' ? SCREEN_EVAL_CAP : EVAL_CAP)) {
     const p = c.node.pending;
-    const leaveValue = (leave: Vec) => zoneValue(leave, c.zc, skill, 'require');
+    const leaveValue = mode === 'full'
+      ? recoveryValue(c.landing, c.zc, targets, skill)
+      : (leave: Vec) => zoneValue(leave, c.zc, skill, 'require');
     const result = evaluateRoute(p.g, c, obstacles, skill, p.fromHand, leaveValue);
     if (result.factor <= 0.01) continue;
     const gNext = shotGeometry(c.landing, nextBall.pos, c.nextPocket);
@@ -274,12 +276,9 @@ function expandPass(
 
 
 /**
- * Resolve the Position Zone each non-final shot is playing for and stamp it on
- * the shot, so the renderer (scene.ts) and the explanation read the SAME zone
- * the route was scored against instead of rebuilding it. zoneLen/entryDeg are
- * then remeasured against that zone — with the pocket actually chosen (the
- * search bar may have been the cross-pocket one) and a finer walk along the
- * final path — the same remeasure this pass did before it also owned stamping.
+ * Show the window for the planned continuation. Sampled recoveries may
+ * use other pockets. Measure the path against the pocket shown, including
+ * cases where the safest finish differs from the original proposal.
  */
 function resolveShotZones(
   shots: PlannedShot[],
@@ -296,7 +295,7 @@ function resolveShotZones(
     shot.zone = zc;
     if (!shot.path || shot.zoneLen === null) continue;
     const bar = zoneBar(zc, skill, 0, shot.windowRef ?? Infinity);
-    // Walk the intended path; keep the in-window run the cue ball ends in.
+    // Keep the in-window run the cue ball ends in.
     let run = 0;
     let runEntryDir: Vec | null = null;
     let inside = false;
@@ -319,10 +318,21 @@ function resolveShotZones(
         }
       }
     }
-    if (inside && runEntryDir) {
-      shot.zoneLen = run;
-      shot.entryDeg = lineAngleDeg(runEntryDir, zc);
+    // The final sample can fall short of the landing. A change of pocket
+    // can put only that last fraction of a step in the selected window.
+    const end = shot.path.at(-1)!;
+    if (zoneValue(end, zc, skill) < bar) {
+      shot.zoneLen = null;
+      shot.entryDeg = null;
+      continue;
     }
+    if (!inside) {
+      const start = shot.path.at(-2)!;
+      run = dist(start, end) % WALK_STEP;
+      runEntryDir = norm(sub(end, start));
+    }
+    shot.zoneLen = run;
+    shot.entryDeg = runEntryDir && lineAngleDeg(runEntryDir, zc);
   }
 }
 
@@ -335,20 +345,21 @@ function finalize(
   explainFirstAsHand = true,
   mode: SearchMode = 'full',
 ): Pattern | null {
-  // An arrived ball was priced for its planned pocket across the preceding
-  // leaves. Compare complete finishes without mixing two pockets' prices.
+  // The full beam priced the best finish from each sampled leave. Screening
+  // only priced the intended pocket and still needs the safety adjustment.
   let best: (Pattern & { sortKey: number }) | null = null;
   for (const node of nodes) {
     const p = node.pending;
     if (!p.fromHand && best && node.score < best.score * 0.98) continue;
+    const screened = mode !== 'full' && !p.fromHand;
     const safe = finalSafetyRoute(p.cuePos, p.ball.pos, skill, p.fromHand,
-      p.fromHand ? undefined : p.pocket);
+      screened ? p.pocket : undefined);
     if (!safe) continue;
-    // A one-ball solve has no preceding landing distribution.
-    const soft = potProbability(safe.g, safe.pocket, skill);
-    const score = p.fromHand
-      ? safe.potProb * safe.noScratch
-      : node.score * Math.min(1, safe.potProb / soft) * safe.noScratch;
+    let score = p.fromHand ? safe.value : node.score;
+    if (screened) {
+      const soft = potProbability(safe.g, safe.pocket, skill);
+      score *= Math.min(1, safe.potProb / soft) * safe.noScratch;
+    }
     const sortKey = p.fromHand ? score : node.sortKey * score / node.score;
     if (best && compareScores({ score, sortKey }, best) >= 0) continue;
     const last: PlannedShot = {
@@ -372,7 +383,14 @@ function finalize(
       rails: safe.rails,
       travel: safe.travel,
     };
-    best = { shots: [...node.done, last], score, sortKey };
+    const shots = [...node.done, last];
+    if (!p.fromHand && safe.pocket !== p.pocket) {
+      // The interval peak belongs to the original pocket. Anchor the new
+      // window at the planned landing when the safer finish changes pocket.
+      const zone = zoneContext(p.ball.pos, safe.pocket, []);
+      shots[shots.length - 2].windowRef = zoneValue(p.cuePos, zone, skill);
+    }
+    best = { shots, score, sortKey };
   }
   if (!best) return null;
   const { shots, score } = best;

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { vec, norm, dist, sub, scale, type Vec } from '../src/geometry';
-import { MAX_X, pocketById, Layout } from '../src/table';
+import { BALL_R, MAX_X, pocketById, Layout } from '../src/table';
 import { SIDESPINS, type Sidespin, shotGeometry, minCueTravel, strokeForRoute, tracePath, traceShot } from '../src/shots';
 import {
   directionSigma,
@@ -51,9 +51,11 @@ describe('sidespin cue-ball model', () => {
     const tr = traceShot(shot, 'follow', 82.4, [nine], { sidespin: 0.25 });
     expect(tr).toMatchObject({ outcome: 'ball', rails: 1 });
     const [first] = solveFromCue(withNine(nine), INTERMEDIATE, 0, start)!.shots;
-    expect(first).toMatchObject({ type: 'follow', rails: 1, sidespin: 0, pocket: g.pocket });
-    expect(first.travel).toBeLessThan(82.4);
-    expect(traceShot(shot, 'follow', first.travel, [nine]).outcome).toBe('ok');
+    expect(first.pocket).toBe(g.pocket);
+    const chosen = traceShot(shot, first.type!, first.travel, [nine], { sidespin: first.sidespin });
+    expect(chosen.outcome).toBe('ok');
+    expect(chosen.end).toEqual(first.landing);
+    expect(dist(chosen.end, nine)).toBeGreaterThan(2 * BALL_R);
   });
 
   it.each([

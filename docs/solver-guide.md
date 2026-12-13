@@ -175,9 +175,9 @@ object ball must reach the pocket. `traceContact` in [src/shots.ts](../src/shots
 uses the actual roll, including any lost backspin, for that sample's
 cue-ball path. A scratch or collision earns zero position credit. A miss
 cannot earn credit even if it leaves the cue ball in the window.
-The onward-control estimate ranks candidate leaves and rejects dead ends.
-A viable sample gets the pot-only zone value. The next Route pays its
-execution cost once, when the solver plays it.
+Full search compares recoveries from each successful stroke. Screening
+only checks for a viable exit from the intended pocket and uses its
+pot-only zone value.
 
 The travel and direction estimates in [src/skill.ts](../src/skill.ts)
 still serve proposal ranking, window descriptions and geometric comparisons.
@@ -327,6 +327,11 @@ shot and what window is drawn:
   sidespin after a cushion when its reliability ceiling can improve control.
   Once minimum pace is met, the scan stops when its decreasing
   route ease cannot improve the best control value already found.
+- `recoveryControl` uses that exit search for a simulated arrival.
+  `exitExpectation` estimates the spread along and across the last leg
+  using ordinary distance and direction errors. It reads the following
+  ball's value surface near each exit. A separate memo keeps these
+  estimates out of the drawn Position Windows.
 - `ZONE_RELATIVE` and `ZONE_FLOOR`: quality bar (the in-bar "core") for a point
   to count inside a zone.
 - `zonePeak`, `zoneBar`, and `zonePolygons`/`buildWindows`: the peak-value
@@ -375,8 +380,9 @@ These parameters and formulas control the backward pass from the last ball:
   gate index cannot drift between the window the search scores and the one
   drawn.
 
-These surfaces are feasibility gates, not final pattern rankers. They should
-filter dead futures without replacing the route-level expected-value math.
+The surfaces filter dead ends and estimate how much onward control each
+recovery preserves. Full search compares those estimates across pockets.
+The beam still evaluates the planned stroke from its launch.
 
 ### Ball-In-Hand Seeds
 
@@ -454,6 +460,12 @@ and position expectation:
   estimates clean delivery by action, sidespin and power separately from
   variation within a delivered stroke. The score uses no extra factor for
   pot pace, lane clearance, scratch proximity or travel spread.
+- `recoveryValue` compares the next ball's open pockets at each sampled
+  leave by multiplying pot value by onward control. Divide the best
+  result by the best result at the planned landing. Apply this ratio
+  to the planned pocket's pot value and cap the estimate at one.
+  At the intended landing the beam thus retains the pot price of the
+  pocket it will actually play. The next expansion prices its Route.
 - `expectedNextPot` and `pocketRisk` support geometric comparisons of paths
   without launching a stroke. Neither multiplies the Pattern score.
 - `finalSafetyRoute` compares the probability of potting the final ball
@@ -461,7 +473,9 @@ and position expectation:
   reachable strokes at pot pace or the speed needed to preserve spin.
   `FINAL_TYPE_ORDER` favors the simpler stroke when the difference is
   below the sampling precision. The returned `noScratch` is conditional
-  on making the pot.
+  on making the pot. At each sampled arrival on the 9, `value` combines
+  the joint outcome with the cue position's comfort. Exact placements
+  use the joint outcome directly.
 
 The route search has a strict pass and a lenient fallback. Preserve that
 shape when tuning thresholds: strict keeps chosen landings consistent with
@@ -494,15 +508,14 @@ These parameters affect global pattern selection:
 - `alignBoost`: sort-key-only preference for routes entering along the next
   shot line.
 - `expandNodes` and `expandPass`: strict/lenient expansion policy.
-- `resolveShotZones`: resolves the chosen-pocket gated zone for each non-final
-  shot and stamps it on `PlannedShot.zone`, so the renderer and the explanation
-  read the same zone the route was scored against instead of rebuilding it. In
-  the same pass it remeasures zoneLen/entryDeg against that zone with the
-  pocket actually chosen. This is the role it previously had as `remeasureZones`.
-- `finalize` compares completed finishes. A one-ball solve considers all
-  pockets. An arrived ball uses the pocket already priced in each node.
-  The last shot contributes the remaining pot adjustment and conditional
-  scratch risk. Missing finishes drop out of the comparison.
+- `resolveShotZones` stores the planned pocket's Position Window in
+  `PlannedShot.zone` for the renderer and explanation. It remeasures
+  `zoneLen` and `entryDeg` against that window, including the end of the
+  path if a safer finish changes the pocket.
+- `finalize` chooses the finish to show at the planned landing. Full
+  search already counted the pot and scratch risk at each sampled arrival.
+  A one-ball solve prices the finish at the exact cue position. Screening
+  adjusts its estimate for the intended pocket. Missing finishes drop out.
 
 Only `score` is the reported run-out probability. `sortKey` is private and
 must remain a tie-break rather than a user-visible score.

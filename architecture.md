@@ -31,11 +31,11 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
 | `shots.ts` | 592 | Shot Types, stroke verification, 30°-rule carom path, power and distance traces, obstacle and scratch clearance (ADR-0001/0003/0007). | `cushion`, `geometry`, `stroke`, `table` |
 | `skill.ts` | 617 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `INTERMEDIATE` is the shipped profile. | `geometry`, `table`, `shots`, `stroke` |
 | `execution.ts` | 125 | Joint pot, scratch and position probabilities from sampled strokes. | `geometry`, `shots`, `skill`, `stroke`, `table` |
-| `zone.ts` | 655 | Position Window: the `zoneValue` scoring field + `zonePolygons` render approximation. `zoneContext`, `zonePeak`, `zoneBar`, rail-band/proximity logic. | `geometry`, `table`, `shots`, `skill` |
+| `zone.ts` | 695 | Position Window: the `zoneValue` scoring field + `zonePolygons` render approximation. `zoneContext`, `zonePeak`, `zoneBar`, rail-band/proximity logic. | `geometry`, `table`, `shots`, `skill` |
 | `value.ts` | 166 | Backward value surfaces (ADR-0004): `V_k` rasters built from the 9 down, the shared onward-control gate (`gateFor`, `surfacesForLayout`, `zoneInputsForBall`). | `geometry`, `table`, `skill`, `zone` |
-| `route.ts` | 740 | Route proposals, `evaluateRoute` and `finalSafetyRoute`. | `execution`, `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `stroke` |
+| `route.ts` | 774 | Route proposals, `evaluateRoute`, `recoveryValue` and `finalSafetyRoute`. | `execution`, `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `stroke` |
 | `seed.ts` | 187 | Ball-in-hand seeds: angle×distance grid per pocket + shotline-aligned `alignedCuts`. Produces the beam search's `initialNodes`. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `solver`(types) |
-| `solver.ts` | 514 | Beam search over Patterns. `solve`, `solveFromCue`, `previewLegFromCue`, `expandNodes`, `finalize`. The orchestrator. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `seed`, `explain`, `stroke` |
+| `solver.ts` | 532 | Beam search over Patterns. `solve`, `solveFromCue`, `previewLegFromCue`, `expandNodes`, `finalize`. The orchestrator. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `seed`, `explain`, `stroke` |
 | `explain.ts` | 65 | Turns a `PlannedShot` into one human-readable sentence. | `geometry`, `shots`, `skill`, `solver`(types) |
 | `generator.ts` | 110 | Solver-validated layout generation: rejection-sample positions, `solve`, accept on score. `mulberry32` seeded RNG. | `geometry`, `table`, `skill`, `solver`, `shots` |
 | `generator.worker.ts` | 9 | Runs the existing generator in a Web Worker. | `generator`, `generation` |
@@ -136,6 +136,8 @@ scoring each leg against those backward surfaces.
  │       │     evaluateRoute()     price sampled strokes                [route.ts]
  │       │     evaluateStroke()    aim, speed and both tip offsets      [execution.ts]
  │       │         actual contact → pot, cue path and leave per sample
+ │       │     recoveryValue()    compare pockets and exits per leave   [route.ts]
+ │       │         on the 9, compare safe pots from that arrival
  │       │       │
  │       │       ▼
  │       │  child.score   = parent.score × conditional factor
@@ -149,10 +151,9 @@ scoring each leg against those backward surfaces.
  │
  │ ── 4. FINALIZE ────────────────────────────────────────────  [solver.ts]
  │    Compare complete finishes with finalSafetyRoute.                  [route.ts]
- │    Each finish includes the chance of a scratch given a successful pot.
- │    resolveShotZones: re-derive each shot's Position Window from the
- │       shared backward surfaces so renderer + explanation use the SAME
- │       zone the route was scored against, remeasure zoneLen/entryDeg.
+ │    The planned finish supplies the diagram. A one-ball solve prices it here.
+ │    resolveShotZones: use the planned pocket's Position Window for
+ │       the diagram and explanation. Remeasure zoneLen and entryDeg.
  │    explainShot: one sentence per shot.                        [explain.ts]
  │
  ▼
@@ -255,7 +256,8 @@ and instructions use native popovers so opening them keeps the table in place.
   concept. The forward search and the renderer gate against the *same* backward
   surfaces (`value.ts`).
 - **Backward from the 9** (ADR-0004): onward control is `V_{k+1}` gating `V_k`, never
-  one ball of lookahead. The gate is a feasibility prior (it saturates), not a ranker.
+  one ball of lookahead. The gate filters placements. The recovery estimate
+  also reads the surfaces to rank continuations after execution errors.
 - **Score is an honest probability.** Ranking-only nudges (`complexityDiscount`,
   `alignBoost`, proximity tie-breaks) live in `sortKey`, never in `Pattern.score`.
 - **Strict-then-lenient passes** keep every pocket to the best pocket's 80% bar, and
