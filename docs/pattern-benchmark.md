@@ -68,7 +68,11 @@ These bounds describe these two drills only.
   cue-to-8 distance. Move the cue onto the exact line to BR. The original
   roughly 0.1° cut stays in the match table. On the adjusted Layout the cue
   can stop for a 2.4° cut to TL. This separates position choice from how
-  the model handles small cuts.
+  the model handles small cuts. The [jaw model](./solver-guide.md)
+  can favor the closer side pocket over this long corner pot. The report
+  still counts a departure from the line as a missed target. The test
+  checks the straight corner option separately and requires a different
+  pocket to improve the estimated run-out beyond the tie band.
 - **Ball in Hand** puts the 8 at (70, 15) and the 9 at (84, 33). A straight
   shot to BR leaves the 9 almost straight to TR. The solver chooses the
   opening placement.

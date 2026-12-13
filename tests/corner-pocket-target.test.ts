@@ -31,13 +31,13 @@ describe('corner pocket mouth targets (issue #33)', () => {
       expect(pocket.target.y).toBeCloseTo(mouth.y, 10);
     });
 
-    it(`${pocket.id}: keeps scratch capture separate from the aiming target`, () => {
-      const start = sub(pocket.captureCenter, scale(pocket.facing, 10));
-      const trace = tracePath(start, pocket.facing, 10, []);
+    it(`${pocket.id}: scratches through the mouth but rebounds outside the jaws`, () => {
+      const start = sub(pocket.center, scale(pocket.facing, 10));
+      const trace = tracePath(start, pocket.facing, 12, []);
       expect(trace.outcome).toBe('scratch');
       expect(trace.rails).toBe(0);
-      // Cloth inside the capture disk is playable up to the cushion opening.
-      expect(trace.travelled).toBeCloseTo(10 - Math.SQRT2 * BALL_R, 10);
+      // The mouth midpoint is two ball radii from the cushion intersection.
+      expect(trace.travelled).toBeCloseTo(10 + pocket.mouth / 2 - Math.SQRT2 * BALL_R, 10);
       expect(pocketRisk(trace.points)).toBeLessThan(0.5);
       expect(pocketRisk([...trace.points].reverse())).toBe(1);
 

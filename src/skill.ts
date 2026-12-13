@@ -4,17 +4,17 @@
 
 import { Vec, add, scale, dist, distPointSegment } from './geometry';
 import { maximumContactHit, minimumContactHit, strokeForContact } from './stroke';
-import { BALL_R, Pocket, effectiveAcceptance, MIN_X, MIN_Y, MAX_X, MAX_Y } from './table';
+import { BALL_R, Pocket, MIN_X, MIN_Y, MAX_X, MAX_Y } from './table';
+import { pocketAngles } from './pocket';
 import {
   ShotGeometry,
   ShotType,
   Sidespin,
   MODERATE_SIDESPIN,
-  approachDeviation,
   signedRollShare,
   contactRoll,
   shotPower,
-  POCKET_PACE,
+  pocketPace,
   caromCurve,
   tracePathAtPower,
   tracePath,
@@ -226,19 +226,17 @@ function erf(x: number): number {
   return sign * y;
 }
 
-const FAST_POCKET_WIDTH = 0.8;
-
 /**
  * Probability of potting the shot described by `g` into `pocket`.
  *
  * Model: the shooter's aim direction error is N(0, aimSigma^2). The error is
  * amplified by cue-ball travel (dCueGhost) and by cut thinness (1/cos cut)
- * into an object-ball direction error, which must stay within the angular
- * half-width of the pocket as seen from the ball.
+ * into an object-ball direction error. The two sides of the available
+ * opening can have different angular margins as seen from the ball.
  */
 export function potProbability(
   g: ShotGeometry, pocket: Pocket, skill: SkillProfile,
-  objectRollout = g.dBallPocket * POCKET_PACE,
+  objectRollout = pocketPace(g),
 ): number {
   return potAtPace(g, pocket, skill)(objectRollout);
 }
@@ -253,15 +251,7 @@ export function aimError(g: ShotGeometry, skill: SkillProfile) {
 export function pocketMargin(g: ShotGeometry, pocket: Pocket, skill: SkillProfile) {
   if (g.cut >= skill.maxCut) return null;
   if (g.cut >= skill.comfortCut && g.dCueGhost > skill.thinCutMaxDist) return null;
-  const dev = approachDeviation(g.aim, pocket);
-  if (dev >= effectiveAcceptance(pocket, g.dBallPocket)) return null;
-  const width = pocket.halfWidth * Math.pow(Math.cos(dev), 0.7);
-  return (rollout: number) => {
-    const pace = Math.max(1, rollout / (g.dBallPocket * POCKET_PACE));
-    // The jaw margin is approximate until table-specific measurements are available.
-    const paceWidth = FAST_POCKET_WIDTH + (1 - FAST_POCKET_WIDTH) / Math.sqrt(pace);
-    return Math.atan(width * paceWidth / Math.max(g.dBallPocket, 2 * BALL_R));
-  };
+  return (rollout: number) => pocketAngles(pocket, g.aim, g.dBallPocket, rollout);
 }
 
 /** Probability of reaching the mouth after independent object-ball direction noise. */
@@ -277,7 +267,10 @@ function potAtPace(g: ShotGeometry, pocket: Pocket, skill: SkillProfile) {
   if (!margin) return () => 0;
   const amplification = Math.max(g.dCueGhost, 2 * BALL_R) / (2 * BALL_R * Math.cos(g.cut));
   const obSigma = Math.hypot(aimError(g, skill) * amplification, skill.throwSigma);
-  return (rollout: number) => erf(margin(rollout) / (obSigma * Math.SQRT2));
+  return (rollout: number) => {
+    const gap = margin(rollout);
+    return gap ? potWithThrow(gap.left, gap.right, 0, obSigma) : 0;
+  };
 }
 
 /**
@@ -314,9 +307,8 @@ export function caromDirSigma(
   const A = Math.max(g.dCueGhost, 2 * BALL_R) / (2 * BALL_R * Math.cos(g.cut));
   // Pot-conditional cap: an impact-line error beyond the pocket's angular
   // window is a miss, not a position error. Truncated-normal std ~ w/sqrt(3).
-  const dev = approachDeviation(g.aim, pocket);
-  const wEff = pocket.halfWidth * Math.pow(Math.cos(Math.min(dev, 1.4)), 0.7);
-  const allowed = Math.atan(wEff / Math.max(g.dBallPocket, 2 * BALL_R));
+  const gap = pocketAngles(pocket, g.aim, g.dBallPocket, pocketPace(g));
+  const allowed = gap ? (gap.left + gap.right) / 2 : 0;
   const etaRaw = A * skill.aimSigma;
   const eps = skill.aimSigma * Math.min(1, allowed / Math.sqrt(3) / Math.max(etaRaw, 1e-9));
   return Math.abs(aPrime + (1 - aPrime) * A) * eps;
@@ -426,7 +418,7 @@ function exitEase(g: ShotGeometry, type: ShotType, sidespin: Sidespin, skill: Sk
   const reliability = routeReliability(type, g.dCueGhost, skill) *
     sidespinReliability(sidespin, g.dCueGhost, skill);
   const pot = potAtPace(g, g.pocket, skill);
-  const soft = pot(g.dBallPocket * POCKET_PACE);
+  const soft = pot(pocketPace(g));
   const price = (powerTravel: number) => {
     if (powerTravel + 1e-9 < power.minTravel || soft <= 0) return 0;
     const hit = power.hitDistance(powerTravel);

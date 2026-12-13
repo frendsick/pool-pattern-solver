@@ -13,8 +13,8 @@ import {
   rotate,
   rayCircleHit,
   segmentClearsCircle,
-  angleBetween,
 } from './geometry';
+import { scratches } from './pocket';
 import { decaySpin, rebound } from './cushion';
 import { minimumContactHit, rollingEnergy, rollingSpeed, SLIDE_ROLL_RATIO, spinApproach, strokeForContact } from './stroke';
 import { BALL_R, MIN_X, MAX_X, MIN_Y, MAX_Y, POCKETS, Pocket, onTable } from './table';
@@ -290,8 +290,13 @@ function minimumStrokeHit(g: ShotGeometry, type: ShotType): number {
   return Math.max(minimumHit(g), minimumContactHit(g.dCueGhost, contactRoll(type), 0));
 }
 
+export function pocketPace(g: ShotGeometry): number {
+  const approach = dot(g.aim, g.pocket.facing);
+  return Math.max(g.dBallPocket * POCKET_PACE, g.dBallPocket + g.pocket.shelf / approach);
+}
+
 function minimumHit(g: ShotGeometry): number {
-  return g.dBallPocket * POCKET_PACE / (SLIDING_DISTANCE_SHARE * Math.cos(g.cut) ** 2);
+  return pocketPace(g) / (SLIDING_DISTANCE_SHARE * Math.cos(g.cut) ** 2);
 }
 
 /** Convert cushion-adjusted cue travel to impact energy and object-ball roll-out. */
@@ -422,15 +427,15 @@ export function tracePathAtPower(
       if (t !== null && t < tBall) tBall = t;
     }
 
-    // A capture disk locates a cushion opening. Cloth inside the disk is
-    // playable until the ball actually reaches that opening.
+    // Keep the cushion as the trace endpoint. Project that contact through
+    // the jaws to test whether the remaining energy carries the ball in.
     let tPocket = Infinity;
     if (tWall <= horizon && !options.closedPockets) {
       const contact = add(pos, scale(segDir, tWall));
       for (const p of POCKETS) {
-        if (Math.abs(contact.x - p.captureCenter.x) > p.captureRadius ||
-            Math.abs(contact.y - p.captureCenter.y) > p.captureRadius) continue;
-        if (dot(segDir, p.facing) > 0 && dist(contact, p.captureCenter) <= p.captureRadius) {
+        if (Math.abs(contact.x - p.center.x) > p.mouth ||
+            Math.abs(contact.y - p.center.y) > p.mouth) continue;
+        if (scratches(p, contact, segDir, remaining - tWall)) {
           tPocket = tWall;
           break;
         }
@@ -584,9 +589,4 @@ export function cuePathClear(cue: Vec, ghost: Vec, others: Vec[]): boolean {
     if (!segmentClearsCircle(cue, ghost, o, 2 * BALL_R)) return false;
   }
   return true;
-}
-
-/** Deviation of the ball's arrival direction from the pocket facing, radians. */
-export function approachDeviation(aim: Vec, pocket: Pocket): number {
-  return angleBetween(aim, pocket.facing);
 }

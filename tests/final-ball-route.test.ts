@@ -11,6 +11,7 @@ import { INTERMEDIATE } from '../src/skill';
 import { evaluateStroke } from '../src/execution';
 import { finalSafetyRoute } from '../src/route';
 import { sceneForStep } from '../src/scene';
+import { minCueTravel, minStrokeTravel, strokeForRoute } from '../src/shots';
 import { solve, solveFromCue } from '../src/solver';
 
 describe('final ball safety Route (issue #18)', () => {
@@ -65,7 +66,9 @@ describe('final ball safety Route (issue #18)', () => {
   it('tries a firmer stroke when the slowest pot loses the required spin', () => {
     const route = finalSafetyRoute(vec(75, 25), vec(34, 25), INTERMEDIATE)!;
     expect(route.noScratch).toBeGreaterThan(0.95);
-    expect(route.potProb).toBeGreaterThan(0.4);
+    const soft = minCueTravel(route.g, route.type);
+    expect(strokeForRoute(route.g, route.type, 0, soft, INTERMEDIATE.hitMax)).toBeNull();
+    expect(route.powerTravel).toBeGreaterThanOrEqual(minStrokeTravel(route.g, route.type));
   });
 
   it('prices a finish with an intended scratch from actual deviations', () => {

@@ -35,9 +35,9 @@ export interface Reference {
 
 function shot(name: string, cue: Vec, eight: Vec, pocket: PocketId, type: ShotType,
               spin: Sidespin, input: number | PlannedShot, nine?: Vec) {
-  const g = shotGeometry(cue, eight, pocketById(pocket))!;
   const obstacles = nine ? [nine] : [];
   const plan = typeof input === 'number' ? undefined : input;
+  const g = shotGeometry(cue, eight, plan?.pocket ?? pocketById(pocket))!;
   const trace = typeof input === 'number'
     ? traceShotAtPower(g, type, input, obstacles, { sidespin: spin })
     : traceShot(g, type, input.travel, obstacles, { sidespin: spin });
@@ -102,10 +102,20 @@ export function banks() {
 
 export function pockets() {
   // At three inches off center the original paths included cushion losses.
-  const controls = [[0, 16, 120], [2, 16, 120], [3, 18.496951219512194, 232.32051540484815]];
+  const controls = [[0, 16, 120], [1.75, 16, 120], [2, 16, 120], [3, 18.496951219512194, 232.32051540484815]];
   return controls.flatMap(([offset, ...powers]) => powers.map(power => ({
     offset, ...rollingPath('pocket', vec(50 + offset, 12), vec(0, -1), power, 0),
   })));
+}
+
+export function shallowRailCuts() {
+  // Hold the original TL approach from #33 fixed if the table model changes.
+  const start = vec(56, 43);
+  const inset = 4.5 / (2 * Math.SQRT2);
+  const target = vec(inset, 50 - inset);
+  const direction = norm(sub(target, start));
+  return [4, 100].map(carry =>
+    rollingPath('pocket', start, direction, dist(start, target) + carry, 0));
 }
 
 // Approximate points read from Mathavan et al. (2010), Fig. 7a, in m/s.

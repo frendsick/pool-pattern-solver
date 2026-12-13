@@ -3,12 +3,15 @@
 import { execFileSync } from 'node:child_process';
 import { type TraceResult } from '../src/shots';
 import { dist, type Vec } from '../src/geometry';
-import { angleDelta, banks, consequence, cushionDeltas, measured, pockets, rebounds, shots,
+import { angleDelta, banks, consequence, cushionDeltas, measured, pockets, rebounds, shallowRailCuts, shots,
   type Reference } from './physics-cases';
 
 const routes = shots();
 const paths = banks();
-const approaches = pockets();
+const approaches = [
+  ...pockets().map(c => ({ ...c, label: `BS offset ${c.offset} in` })),
+  ...shallowRailCuts().map(c => ({ ...c, label: 'TL rail cut' })),
+];
 const inputs = [...routes.map(c => c.launch), ...[...paths, ...approaches, ...measured].map(c => c.impact)];
 const results: Reference[] = JSON.parse(execFileSync('python', ['scripts/pooltool_reference.py'], {
   input: JSON.stringify(inputs), encoding: 'utf8',
@@ -52,10 +55,10 @@ for (const c of paths) {
   console.log(['two rails', c.impact.spin, c.impact.speed.toFixed(3), rails(rebounds(c.trace, ref)),
     rest(c, ref), impulses.join(', ')].join(' | '));
 }
-console.log('\nSide offset (in) | speed | solver | pooltool | rest');
+console.log('\nPocket approach | speed | solver | pooltool | rest');
 for (const c of approaches) {
   const ref = results.shift()!;
-  console.log([c.offset, c.impact.speed.toFixed(3), c.trace.outcome, ref.pots.cue ?? 'no pot', rest(c, ref)].join(' | '));
+  console.log([c.label, c.impact.speed.toFixed(3), c.trace.outcome, ref.pots.cue ?? 'no pot', rest(c, ref)].join(' | '));
 }
 console.log('\nMeasured normal rebound (snooker) | observed | solver delta | pooltool delta');
 for (const c of measured) {

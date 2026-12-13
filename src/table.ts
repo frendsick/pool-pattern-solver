@@ -8,6 +8,12 @@ export const TABLE_H = 50;
 export const BALL_R = 1.125;
 /** Physical distance between corner jaw noses, shared with the renderer. */
 export const CORNER_MOUTH = 4.5;
+export const SIDE_MOUTH = 5;
+// Inward tilt of each jaw relative to the pocket axis, in radians.
+export const CORNER_JAW = 7 * Math.PI / 180;
+export const SIDE_JAW = 14 * Math.PI / 180;
+export const CORNER_SHELF = 1.125;
+export const SIDE_SHELF = 0.2;
 /** Minimum cue-center distance from an obstacle ball's center. */
 export const CUE_OBSTACLE_CLEARANCE = 2 * BALL_R + 0.05;
 
@@ -15,65 +21,36 @@ export type PocketId = 'BL' | 'BR' | 'TL' | 'TR' | 'BS' | 'TS';
 
 export interface Pocket {
   id: PocketId;
-  /** Center of the physical pocket mouth, used for aiming. */
+  /** Fixed midpoint between the jaw noses. */
+  center: Vec;
+  /** Selected point on the mouth, centered unless the player cheats the pocket. */
   target: Vec;
-  /** Center of the heuristic scratch capture disk, independent of aim. */
-  captureCenter: Vec;
   /** Unit vector pointing from the table into the pocket. */
   facing: Vec;
-  /** Half-width of the effective target at the mouth, inches. */
-  halfWidth: number;
-  /** Max deviation of the ball's arrival direction from `facing` (radians). */
-  acceptance: number;
-  /** Cue ball paths passing this close to captureCenter are a scratch risk. */
-  captureRadius: number;
+  /** Physical width at the jaw noses, and at the far edge of the shelf. */
+  mouth: number;
+  throat: number;
+  shelf: number;
   label: string;
 }
 
-const corner = (id: PocketId, x: number, y: number, label: string): Pocket => ({
-  id,
-  captureCenter: vec(x, y),
-  target: vec(
-    x + (x === 0 ? 1 : -1) * CORNER_MOUTH / (2 * Math.SQRT2),
-    y + (y === 0 ? 1 : -1) * CORNER_MOUTH / (2 * Math.SQRT2),
-  ),
-  facing: norm(vec(x === 0 ? -1 : 1, y === 0 ? -1 : 1)),
-  halfWidth: 2.1,
-  acceptance: (52 * Math.PI) / 180,
-  captureRadius: 3.0,
-  label,
-});
+function corner(id: PocketId, x: number, y: number, label: string): Pocket {
+  const facing = norm(vec(x === 0 ? -1 : 1, y === 0 ? -1 : 1));
+  const center = vec(x - facing.x * CORNER_MOUTH / 2, y - facing.y * CORNER_MOUTH / 2);
+  return {
+    id, center, target: center, facing, label,
+    mouth: CORNER_MOUTH, shelf: CORNER_SHELF,
+    throat: CORNER_MOUTH - 2 * CORNER_SHELF * Math.tan(CORNER_JAW),
+  };
+}
 
-const side = (id: PocketId, x: number, y: number, label: string): Pocket => ({
-  id,
-  captureCenter: vec(x, y),
-  target: vec(x, y),
-  facing: norm(vec(0, y === 0 ? -1 : 1)),
-  halfWidth: 1.7,
-  acceptance: (38 * Math.PI) / 180,
-  captureRadius: 2.6,
-  label,
-});
-
-/**
- * The acceptance cone is a far-field property: at distance, an approach
- * steeper than `acceptance` meets the jaw facings and stays out. Up close the
- * cone logic stops applying — the visible mouth itself is the target, and a
- * ball sitting near the jaws can be cut in at angles the cone forbids — so
- * the effective cone widens toward ACCEPTANCE_NEAR as the ball approaches,
- * fading back to the nominal cone over ~JAW_RANGE inches.
- */
-const ACCEPTANCE_NEAR = (75 * Math.PI) / 180;
-// 9": a ball ~8.5" out at ~50 deg off the facing still drops (image #29 —
-// the hanging 7 by the bottom side pocket is "the easy stop shot"), while
-// the same approach 30" out keeps meeting the jaw facings.
-const JAW_RANGE = 9;
-
-export function effectiveAcceptance(p: Pocket, dBallPocket: number): number {
-  return (
-    p.acceptance +
-    (ACCEPTANCE_NEAR - p.acceptance) * Math.exp(-dBallPocket / JAW_RANGE)
-  );
+function side(id: PocketId, x: number, y: number, label: string): Pocket {
+  const center = vec(x, y);
+  return {
+    id, center, target: center, facing: vec(0, y === 0 ? -1 : 1), label,
+    mouth: SIDE_MOUTH, shelf: SIDE_SHELF,
+    throat: SIDE_MOUTH - 2 * SIDE_SHELF * Math.tan(SIDE_JAW),
+  };
 }
 
 export const POCKETS: Pocket[] = [

@@ -1,6 +1,7 @@
 import { add, cross, dot, len, scale, sub, type Vec } from './geometry';
+import { sampledPocketAngles } from './pocket';
 import {
-  shotWithAimError, SLIDING_DISTANCE_SHARE, traceContact,
+  pocketPace, shotWithAimError, SLIDING_DISTANCE_SHARE, traceContact,
   type ShotGeometry, type ShotType, type Sidespin,
 } from './shots';
 import { aimError, pocketMargin, potWithThrow, type SkillProfile } from './skill';
@@ -50,7 +51,7 @@ export function evaluateStroke(
 ) {
   const cue = sub(g.ghost, scale(g.cueDir, g.dCueGhost));
   const ball = add(g.ghost, scale(g.aim, 2 * BALL_R));
-  const margin = pocketMargin(g, g.pocket, skill);
+  const soft = pocketMargin(g, g.pocket, skill)?.(pocketPace(g));
   const clear = clearAngles(ball, g.aim, g.dBallPocket, obstacles);
   // Use the nominal contact distance to place the nodes. An obstacle
   // beside the ghost can move this bound as the contact shifts, so
@@ -58,7 +59,7 @@ export function evaluateStroke(
   const approach = clearAngles(cue, g.cueDir, g.dCueGhost, obstacles);
   const side = sidespin * TIP_LIMIT;
   const maxSpeed = rollingSpeed(skill.hitMax);
-  if (!margin || !clear || !approach ||
+  if (!soft || !clear || !approach ||
       Math.hypot(stroke.height, side) > TIP_LIMIT + 1e-12 || !(stroke.speed > 0 && stroke.speed < maxSpeed)) {
     return { pot: 0, safe: 0, joint: 0 };
   }
@@ -72,7 +73,7 @@ export function evaluateStroke(
   const amplification = g.dCueGhost / (2 * BALL_R * Math.cos(g.cut));
   // When both edges are obscured, center the samples in the narrow gap.
   // Keep the full open side for an asymmetric obstruction.
-  const halfWidth = Math.min(margin(0), Math.max(clear.left, clear.right));
+  const halfWidth = Math.min((soft.left + soft.right) / 2, Math.max(clear.left, clear.right));
   const windowVariance = halfWidth ** 2 / 3 + skill.throwSigma ** 2;
   if (!windowVariance && aimSigma) return { pot: 0, safe: 0, joint: 0 };
   const spread = aimSigma ? Math.sqrt(windowVariance / (windowVariance + (amplification * aimSigma) ** 2)) : 1;
@@ -106,11 +107,12 @@ export function evaluateStroke(
         const impact = contactAt({ speed, height: height / limit }, actual.dCueGhost);
         if (!impact) continue;
         const rollout = rollingEnergy(impact.speed) * share;
-        if (rollout < g.dBallPocket) continue;
-        const width = margin(rollout);
-        const left = Math.min(clear.left, width);
-        const right = Math.min(clear.right, width);
-        const made = aimMass / 4 * potWithThrow(left, right, error, skill.throwSigma);
+        const gap = sampledPocketAngles(g.pocket, ball, actual.aim, rollout);
+        if (!gap) continue;
+        // Express obstacle limits relative to the sampled line too.
+        const left = Math.min(clear.left - error, gap.left);
+        const right = Math.min(clear.right + error, gap.right);
+        const made = aimMass / 4 * potWithThrow(left, right, 0, skill.throwSigma);
         if (made <= 0) continue;
         pot += made;
         const spin = launchSpin(0, offset / (limit * TIP_LIMIT)).spin * speed;

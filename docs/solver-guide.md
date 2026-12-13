@@ -96,9 +96,9 @@ during a slide it uses the local direction and remaining roll-out energy.
 It omits squirt, swerve and systematic object-ball throw. See the
 [reference comparisons](./physics-benchmark.md) for limits on accuracy.
 
-A scratch requires reaching a cushion opening. The scratch capture disk alone
-does not make the adjacent cloth unplayable. Invalid contact positions and
-traces stopped by the rail limit cannot become planned landings.
+A scratch requires clearing the jaws and reaching the drop. The cue ball
+can still rebound beside the mouth. Invalid contact positions and traces
+stopped by the rail limit cannot become planned landings.
 
 The opening shot is special because the player has ball in hand. The solver
 can choose exact cue-ball placement, including placements engineered so the
@@ -157,8 +157,8 @@ reliability, landing spread, and zone feasibility:
   also limits launch energy before cloth losses.
 
 `potProbability` estimates a pot for candidate search and Position Windows.
-`pocketMargin` narrows the effective mouth for faster object balls.
-`FAST_POCKET_WIDTH` sets the lower limit relative to the margin at pocket pace.
+`pocketMargin` applies the cut limits and returns the angular margins on
+each side of the selected aim at the requested object-ball pace.
 
 [src/execution.ts](../src/execution.ts) owns the joint probability estimate.
 `evaluateStroke` uses deterministic samples of aim, launch speed and both
@@ -209,27 +209,36 @@ These constants define the world in which every shot, zone, collision check,
 and generated layout is interpreted:
 
 - `TABLE_W`, `TABLE_H`, and `BALL_R`: table and ball dimensions.
-- `CORNER_MOUTH`: physical width between corner jaw noses, shared with the
-  renderer. Corner targets are the midpoint between those noses, inset from
-  the cushion-line intersection. Side targets stay on the cushion line.
+- `CORNER_MOUTH` and `SIDE_MOUTH` are the distances between jaw noses.
+  `CORNER_JAW` and `SIDE_JAW` set the inward tilt of each facing.
+  `CORNER_SHELF` and `SIDE_SHELF` set the distance from the mouth
+  to the drop. The width there is `Pocket.throat`. These dimensions use
+  representative values within the [WPA equipment specifications, section 9](https://wpapool.com/wp-content/uploads/2024/01/RECOMMENDED-EQUIPMENT-SPECIFICATIONS.pdf#page=3).
 - `CUE_OBSTACLE_CLEARANCE`: minimum cue-center distance from an obstacle ball.
   Shared by zone scoring, window edges, and drag validation. Drag clamping
   adds a small inset so rounding cannot put the cue inside the clearance ring.
-- `POCKETS`: pocket targets, facings, effective widths, acceptance cones,
-  capture centers and radii, and labels.
-- `ACCEPTANCE_NEAR` and `JAW_RANGE`: near-pocket widening of acceptance.
+- `POCKETS` defines each pocket's center, facing, dimensions and label.
 - `MIN_X`, `MAX_X`, `MIN_Y`, and `MAX_Y`: legal ball-center bounds.
 
 Changing these values changes pot probability, scratch checks, route tracing,
 zone construction, and layout generation.
 
-`Pocket.target` is the shared mouth center for object-ball aim, ghost-ball
-geometry, cut angles, Position Windows, scene overlays, playback, and generation
-pocket clearance. Scratch tracing (`tracePath`), route risk (`pocketRisk`), and
-stop-drift checks use `Pocket.captureCenter`. Corner capture disks stay at the
-cushion intersection. Moving them to the mouth would capture safe cushion rebounds
-beside the jaws. Capture radii and effective potting widths remain heuristic
-parameters, separate from physical mouth width.
+`Pocket.center` stays midway between the noses. `Pocket.target` is the
+selected aim on that mouth. It starts at the center. A shifted aim changes
+the ghost, cut, Route, Position Window, diagram and playback together.
+
+[src/pocket.ts](../src/pocket.ts) projects the opening at the drop back
+onto the mouth along the incoming line. A steep approach can catch the
+near nose or run into the far facing across the shelf. Both pots and
+scratches use this opening and require enough roll to cross the shelf.
+Scratch traces end at the cushion limit. A rejected entry uses the usual
+cushion rebound, so the exact leave after a jaw contact is approximate.
+
+[Approach angle and speed affect how much of a pocket plays](https://drdavepoolinfo.com/faq/pocket/size-and-center/).
+`CORNER_GLANCE` and `SIDE_GLANCE` estimate how much of a ball radius a
+slow entry can overlap a facing and still drop. `GLANCE_ENERGY` sets the
+arrival energy at which this allowance halves. These are estimates.
+The model omits repeated jaw contacts and can miss balls that rattle in.
 
 ### Shot Physics
 
@@ -279,8 +288,9 @@ parameters, separate from physical mouth width.
   `spinName` in [src/instruction.ts](../src/instruction.ts) supplies the
   same amount and direction to the shot picker, instructions, and explanations.
 - `LOW_TOUCH`: how far the touch-of-low action sits between stun and draw.
-- `POCKET_PACE`: object-ball roll-out margin as a multiplier of the
-  ball-to-pocket distance, shared by minimum travel and playback.
+- `POCKET_PACE` multiplies the ball-to-mouth distance for minimum travel
+  and playback. `pocketPace` also requires the stroke to reach the drop
+  when the object ball is close to the jaws.
 - `SLIDE_ROLL_RATIO` comes from the approach model and sets the relative length of the carom slide.
 - `CURVE_SEGS`: polyline resolution for the slide-phase curve.
 - `signedRollShare`: the calibrated ratio of aim and tangent coefficients
@@ -493,6 +503,11 @@ These parameters affect global pattern selection:
   can fill a spare place. This keeps similar spin choices from crowding
   out other angles. Screening keeps its original score order.
 - `EVAL_CAP`: number of route candidates fully evaluated per expansion pass.
+- `CHEAT_NODES` limits the leading shots that also try aiming
+  `CHEAT_OFFSET` either side of center. Full search compares those Routes
+  after repricing the pot. It skips shifts smaller than the player's
+  `throwSigma` as seen from the ball. Screening, backward surfaces and
+  the final ball use center aim.
 - `SCREEN_BEAM`, `SCREEN_EVAL_CAP`, and `SCREEN_GRID_STEP`: search width,
   candidate evaluation limit, and backward-grid pitch used by `screenLayout`.
   This lower-cost search only orders generation candidates. Its grids and
@@ -577,9 +592,8 @@ but they affect how users reach and inspect solver decisions:
   pockets) rather than rebuilding the gated zone, so it no longer depends on
   value.ts.
 - [src/render.ts](../src/render.ts): SVG scale, rail width, colors, markers,
-  and ball drawing. Corner mouths use `CORNER_MOUTH` from the table model so
-  their centers match solver targets. Facings, shelves, and liners are artwork
-  and do not set solver acceptance.
+  and ball drawing. Mouth widths and facing angles come from the table
+  model. The liners and rounded wells are artwork.
 - [src/style.css](../src/style.css): the dark theme and responsive ball strip.
   Small portrait screens rotate the table and keep ball numbers upright.
   Pointer and keyboard directions use the SVG screen transform in `main.ts`.

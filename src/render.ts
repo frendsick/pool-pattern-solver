@@ -1,6 +1,8 @@
 // Pure SVG renderer shared by the trainer and snapshot tool.
 import { Vec } from './geometry';
-import { TABLE_W, TABLE_H, BALL_R, CORNER_MOUTH, Ball } from './table';
+import {
+  TABLE_W, TABLE_H, BALL_R, CORNER_MOUTH, SIDE_MOUTH, CORNER_JAW, SIDE_JAW, CORNER_SHELF, SIDE_SHELF, Ball,
+} from './table';
 
 const routeColor = '#ffb585';
 const windowColor = '#d0bdff';
@@ -120,16 +122,16 @@ function tableDefs(): string {
 }
 
 /** Draw in inches, with six separate cushions and recessed pocket wells.
- * Physical mouth widths are separate from solver acceptance widths.
- * Jaws and shelves are approximate. Use measured profiles for exact replication.
+ * The jaw noses and facing angles come from the table model.
  */
 function tableBase(): string {
-  const sideMouth = 5;
   const cornerEnd = CORNER_MOUTH / Math.SQRT2;
+  // The corner well is centered one inch beyond each cushion line.
+  const wellRadius = CORNER_MOUTH / 2 + Math.SQRT2 - CORNER_SHELF;
   const cushionDepth = 2;
-  const cornerBack = cornerEnd - cushionDepth / Math.tan(38 * Math.PI / 180);
-  const sideEnd = TABLE_W / 2 - sideMouth / 2;
-  const sideBack = sideEnd + cushionDepth * Math.tan(14 * Math.PI / 180);
+  const cornerBack = cornerEnd - cushionDepth / Math.tan(Math.PI / 4 - CORNER_JAW);
+  const sideEnd = TABLE_W / 2 - SIDE_MOUTH / 2;
+  const sideBack = sideEnd + cushionDepth * Math.tan(SIDE_JAW);
   // Ease the back of each facing into the rail. The straight part still
   // starts at the physical mouth and follows the original jaw angle.
   const shoulder = (cornerBack + cornerEnd) / 2;
@@ -148,10 +150,10 @@ function tableBase(): string {
   // Draw them before the cushions so the cloth facings cover the liner ends.
   for (const y of [0, TABLE_H]) {
     const throat = TABLE_W / 2 - sideBack;
-    const shelf = sideMouth / 2 - (sideBack - sideEnd) * 0.1;
+    const shelf = SIDE_MOUTH / 2 - SIDE_SHELF * Math.tan(SIDE_JAW);
     s += `<g transform="translate(${TABLE_W / 2} ${y}) scale(1 ${y ? -1 : 1})">`;
     s += `<path d="M -3.2,-1.8 L -3.2,-3.2 Q -3.2,-5.9 0,-5.9 Q 3.2,-5.9 3.2,-3.2 L 3.2,-1.8 Z" fill="url(#pocketLiner)" stroke="#41494d" stroke-width="0.12"/>`;
-    s += `<path d="M -${shelf},-0.2 L -${throat},-2 L -${throat},-3.2 Q -${throat},-4.7 0,-4.7 Q ${throat},-4.7 ${throat},-3.2 L ${throat},-2 L ${shelf},-0.2 Z" fill="#030608"/>`;
+    s += `<path d="M -${shelf},-${SIDE_SHELF} L -${throat},-2 L -${throat},-3.2 Q -${throat},-4.7 0,-4.7 Q ${throat},-4.7 ${throat},-3.2 L ${throat},-2 L ${shelf},-${SIDE_SHELF} Z" fill="#030608"/>`;
     s += `</g>`;
   }
 
@@ -161,7 +163,7 @@ function tableBase(): string {
       s += `<g transform="translate(${x} ${y}) scale(${x ? -1 : 1} ${y ? -1 : 1})">`;
       // Return the rim to the back edges of both cushions, beneath the cloth.
       s += `<path d="M2,-2 A3.45,3.45 0 1 0 -2,2 Z" fill="url(#pocketLiner)" stroke="#41494d" stroke-width=".12"/>`;
-      s += `<circle cx="-1" cy="-1" r="2.45" fill="#030608"/>`;
+      s += `<circle cx="-1" cy="-1" r="${wellRadius}" fill="#030608"/>`;
       s += `<path d="${longCushion}" fill="url(#cushion)" stroke="#12274a" stroke-width="0.12" stroke-linejoin="round"/>`;
       s += `</g>`;
     }

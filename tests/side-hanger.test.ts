@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { vec, norm, scale, sub, Vec } from '../src/geometry';
-import { Layout, pocketById, effectiveAcceptance, POCKETS } from '../src/table';
+import { Layout, pocketById, POCKETS } from '../src/table';
 import { INTERMEDIATE, potProbability } from '../src/skill';
 import { shotGeometry } from '../src/shots';
 import { zoneContext, zoneBar, zonePolygons } from '../src/zone';
@@ -8,12 +8,8 @@ import { solve } from '../src/solver';
 import { generatePuzzle } from '../src/generator';
 
 // Image #29 (2026-06-12, round 17): the 7 hangs ~8.5" from the bottom side
-// pocket, arriving ~51 deg off the facing. With JAW_RANGE 6 that read as
-// unpottable (effective acceptance ~47 deg at 8.5"), so the solver sent the
-// 7 forty-four inches cross-table to the bottom-left corner. "Why don't we
-// make the easy stop shot?" — the near-mouth cone now decays over 9", and
-// the side pot is available. Corrected corner targets also offer a shorter
-// opening route whose complete Pattern now scores higher.
+// pocket, arriving ~51 deg off the facing. The old acceptance cone rejected
+// this line and sent the 7 across the table to the bottom-left corner.
 describe('side-pocket hanger at a steep approach (image #29, round 17)', () => {
   const layout: Layout = {
     seed: 0,
@@ -24,11 +20,6 @@ describe('side-pocket hanger at a steep approach (image #29, round 17)', () => {
     ],
   };
   const bs = pocketById('BS');
-
-  it('the cone admits ~51 deg at 8.5" but still rejects it at 30"', () => {
-    expect(effectiveAcceptance(bs, 8.5)).toBeGreaterThan((50.7 * Math.PI) / 180);
-    expect(effectiveAcceptance(bs, 30)).toBeLessThan((45.5 * Math.PI) / 180);
-  });
 
   it('the hanging 7 is a near-certain pot from a straight placement', () => {
     const aim = norm(sub(bs.target, layout.balls[0].pos));

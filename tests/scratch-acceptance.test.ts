@@ -18,12 +18,12 @@ describe('golden: follow into position for the 8 (seed 663545194)', () => {
   };
   const obstacles = layout.balls.slice(1).map(b => b.pos);
 
-  it('only penalizes an approach inside the side pocket acceptance cone', () => {
+  it('only penalizes an approach that can enter the side pocket', () => {
     // The original round-12 follow (8a37b81) passes closest to the bottom
     // side pocket on the outgoing leg. Keep that distance for a head-on approach.
     const bottom = vec(42.13, MIN_Y);
     const leave = vec(57, 14.82);
-    const pocket = pocketById('BS').captureCenter;
+    const pocket = pocketById('BS').center;
     const clearance = distPointSegment(pocket, bottom, leave);
     expect(pocketRisk([vec(11.23, 29.58), bottom, leave])).toBe(1);
     expect(pocketRisk([vec(pocket.x, 15), vec(pocket.x, clearance)])).toBeLessThan(1);
@@ -46,10 +46,11 @@ describe('golden: follow into position for the 8 (seed 663545194)', () => {
     expect(first.rails).toBeGreaterThanOrEqual(1);
     expect(first.rails).toBeLessThanOrEqual(2);
     expect(first.cuePos.x).toBeLessThan(15);
-    expect(first.cuePos.y).toBeGreaterThan(layout.balls[0].pos.y);
+    // Either end of the left rail offers an opening angle on the 7.
+    expect(first.cutDeg).toBeLessThan(25);
     expect(pocketRisk(first.path!)).toBe(1);
-    expect(eight.cutDeg).toBeLessThan(25);
-    expect(eight.potProb).toBeGreaterThan(0.9);
+    expect(eight.cutDeg).toBeLessThan(10);
+    expect(eight.potProb).toBeGreaterThan(0.85);
 
     // Check both sides of the leave even when the path crosses the shot line.
     const g = shotGeometry(first.cuePos, first.ball.pos, first.pocket)!;

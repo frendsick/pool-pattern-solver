@@ -61,13 +61,13 @@ rail. Distances are between the predicted and simulated resting centers.
 | Short approach | 37.0 | 87.99, 28.31 | 87.10, 26.32 | 2.2 |
 | Long approach | 30.1 | 77.53, 35.84 | 77.05, 34.67 | 1.3 |
 
-On the same Layouts the intermediate player now gets a direct Route
-on the 8. The first uses drag draw. The other two use stun. Pooltool
-left the cue ball 3.0, 6.0 and 6.0 inches from these new predictions.
-All three simulated leaves met the primary Position Window's quality
-threshold. The previous three missed the window and changed the pocket
-on the 9. A scratch, a different pot outcome or contact with the 9
-invalidates a leave comparison.
+On the same Layouts the intermediate player now gets a touch of low,
+a two-rail follow and a touch of low. Pooltool left the cue ball 3.0,
+2.6 and 10.7 inches from these predictions. The first two leaves met
+the primary Position Window's quality threshold. On the long approach,
+the simulated leave changed the 9 from bottom left to top side.
+A scratch, a different pot outcome or contact with the 9 invalidates a
+leave comparison.
 
 ## What happens at the second cushion?
 
@@ -84,9 +84,20 @@ the chord to the next contact or rest by at most 1°. It differed from the
 immediate direction by up to 14.1°. A nearby obstacle or a second cushion
 during the slide can expose that difference.
 
-The side-pocket controls still disagree at a 2-inch offset. The solver
-predicts a scratch at both speeds and pooltool keeps the ball out. Both
-agree on the center scratch and the rebound 3 inches off center.
+## Which approaches drop?
+
+The [pocket model](../src/pocket.ts) and pooltool both drop the shallow
+cut from (56, 43) to the top-left mouth at both speeds. Both also drop
+the straight approach to the bottom side through center and keep the
+ball out at offsets of 2 and 3 inches. The old capture disk counted
+both 2-inch offsets as scratches.
+
+At 1.75 inches off center both models drop the ball at 0.282 m/s.
+At 0.773 m/s only pooltool drops it. The side mouths differ in width.
+The solver also uses the straight cushion response for a rejected entry.
+At the 2-inch offset, a deflection off the jaw in pooltool changes the
+resting position by 3.0 inches on the soft approach and 20.0 inches
+on the firm one.
 
 ## Simulation assumptions
 
@@ -96,7 +107,8 @@ Stronge compliant linear and circular cushions and canonical pocket capture.
 Rotate the 100 by 50 inch surface into pooltool as `(50 - y, x)` and convert
 inches to metres. Set the corner mouth to 4.5 inches. Keep the remaining
 `PocketTableSpecs` defaults, including 137 mm side mouths and 36.576 mm
-cushion height. The solver uses capture disks at the rail openings.
+cushion height. The solver uses [table dimensions](../src/table.ts)
+with a narrower side mouth and estimates the tolerance for glancing blows.
 
 Balls have radius 28.575 mm and mass 170.097 g. Sliding and rolling friction
 are 0.2 and 0.01. Gravity is 9.81 m/s². For the object-ball shots, use the
