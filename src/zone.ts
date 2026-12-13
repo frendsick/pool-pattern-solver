@@ -3,6 +3,8 @@
 // on toward the following ball's zone. The solver uses the continuous value
 // `zoneValue` (0 when infeasible); the polygon builder is for rendering only.
 
+import { cueClearance, launchLimit, mayBridgeOverBall } from './clearance';
+import { SPIN_GAIN, TIP_LIMIT } from './stroke';
 import { Vec, add, sub, scale, norm, rotate, dist, cross, segmentClearsCircle } from './geometry';
 import { BALL_R, CUE_OBSTACLE_CLEARANCE, TABLE_W, TABLE_H, MIN_X, MAX_X, MIN_Y, MAX_Y, Pocket, onTable } from './table';
 import {
@@ -13,6 +15,7 @@ import {
   MOVING_SHOTS,
   SIDESPINS,
   shotGeometry,
+  minimumHit,
   minCueTravel,
   isStraight,
   tracePath,
@@ -153,12 +156,6 @@ function ballComfort(d: number): number {
   return 0.3 + (0.7 * (d - BALL_MARGIN_HARD)) / (BALL_MARGIN - BALL_MARGIN_HARD);
 }
 
-/** Milder version for other balls: bridging next to one is awkward. */
-function obstacleComfort(d: number): number {
-  if (d >= 6) return 1;
-  return 0.5 + (0.5 * (d - 2 * BALL_R)) / (6 - 2 * BALL_R);
-}
-
 /**
  * Closeness preference (position play): leaving the cue ball the length of the
  * table from the next ball is worse position than getting to it, even when the
@@ -264,7 +261,7 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile, rec
       const tr = tracePath(g.ghost, scale(g.aim, Math.sign(drift)), Math.abs(drift), z.obstacles);
       v += DIST_WEIGHTS[i] * (tr.outcome === 'ok' ? bestNextValue(tr.end, z, skill) : 0);
     }
-    best = sat(v) * routeEase(g, 'stop', 0, 0, 0, null, skill);
+    best = sat(v) * routeEase(g, 'stop', 0, 0, 0, null, skill, 0, z.obstacles);
   }
   // The cue cannot reach any contact point sooner than a square hit.
   const shortest = dist(g.cue, g.ball) - 2 * BALL_R;
@@ -300,15 +297,24 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile, rec
   return best;
 }
 
+const MAX_SIDE = Math.max(...SIDESPINS.map(Math.abs));
+
 /**
- * onwardControl depends on the cue position only through the cut angle, its
- * side of the aim line and distance to the uncorrected ghost. Each stroke
- * then gets its own throw correction. Quantizing those inputs
+ * From a clear bridge, approximate onward control by cut angle, side of
+ * the aim line and cue-to-ghost distance. Quantizing those
  * (1° cuts, 6″ distances) and memoizing per context makes onward-gated
  * zoneValue cheap enough for the route search to use the same gated zones
  * the renderer draws.
  */
-function cachedOnwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile, recovery = false): number {
+function cachedOnwardControl(
+  g: ShotGeometry, z: ZoneContext, skill: SkillProfile, recovery: boolean,
+  clearance = cueClearance(g, z.obstacles),
+): number {
+  // Adjacent positions in one bin can require different strokes.
+  if ((clearance && (clearance.bridge || clearance.minHeight > -TIP_LIMIT)) ||
+      (z.mode === 'full' && mayBridgeOverBall(g, z.obstacles, MAX_SIDE))) {
+    return onwardControl(g, z, skill, recovery);
+  }
   const side = cross(g.aim, g.cueDir) >= 0 ? 1 : 0;
   // Both screening passes use coarser bins.
   const screen = z.mode !== 'full';
@@ -348,21 +354,18 @@ function canCorrectApproach(g: ShotGeometry, obstacles: Vec[]) {
  */
 export function zoneValue(
   c: Vec, z: ZoneContext, skill: SkillProfile, onward: 'discount' | 'require' = 'discount',
-  excludeRailBand = false,
+  excludeRailBand = false, minValue = 0,
 ): number {
   if (!z.ballPathClear) return 0;
   if (!onTable(c)) return 0;
   const dBall = dist(c, z.ball);
   if (ballComfort(dBall) <= 0) return 0;
-  let obstComfort = 1;
   for (const o of z.obstacles) {
-    const d = dist(c, o);
-    if (d < CUE_OBSTACLE_CLEARANCE) return 0;
-    obstComfort = Math.min(obstComfort, obstacleComfort(d));
+    if (dist(c, o) < CUE_OBSTACLE_CLEARANCE) return 0;
   }
   const base = shotGeometry(c, z.ball, z.pocket);
   if (!base) return 0;
-  const selected = z.potStroke && potGeometry(base, z.potStroke, skill.hitMax);
+  const selected = z.potStroke && potGeometry(base, z.potStroke, skill.hitMax, z.obstacles);
   if (selected === null) return 0;
   const g = selected?.g ?? base;
   if (excludeRailBand && railExcluded(c, g.cueDir)) return 0;
@@ -376,11 +379,18 @@ export function zoneValue(
   const rollout = selected ? selected.hit * SLIDING_DISTANCE_SHARE * Math.cos(g.cut) ** 2 : undefined;
   const pot = potProbability(g, z.pocket, skill, rollout);
   if (pot <= 0) return 0;
-  let v = pot * positionComfort(c, g.cueDir, dBall) * obstComfort;
+  const clearance = cueClearance(g, z.obstacles, z.potStroke?.sidespin, selected?.delivery.adjustment);
+  // A rolling launch uses the highest tip and least launch energy of
+  // the available actions. Even the pot-only zone must allow that stroke.
+  if (!selected && clearance && (clearance.minHeight > 1 / SPIN_GAIN ||
+      minimumHit(g) + g.dCueGhost >= launchLimit(clearance, skill.hitMax))) return 0;
+  const bridge = clearance ? 1 - (1 - skill.overBallReliability) * clearance.bridge : 1;
+  let v = pot * positionComfort(c, g.cueDir, dBall) * bridge;
+  if (v < minValue) return 0;
   if (z.next.length > 0 || z.nextValue) {
     // Alternative Leaves can use a different stroke. Start each exit from
     // the original pot line so it gets its own correction exactly once.
-    const control = cachedOnwardControl(base, z, skill);
+    const control = cachedOnwardControl(base, z, skill, false, clearance);
     // Keep dead ends out of sampled leaves. A viable exit pays its actual
     // execution cost when the solver plays it on the next step.
     if (!control) return 0;

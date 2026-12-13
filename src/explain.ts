@@ -2,7 +2,7 @@
 // one-sentence description of the pocket, route, and position play.
 
 import { dist } from './geometry';
-import { isDragDraw, spinName } from './instruction';
+import { cueSetup, isDragDraw, spinName } from './instruction';
 import { Sidespin } from './shots';
 import { SkillProfile, distanceSigma } from './skill';
 import type { PlannedShot } from './solver';
@@ -45,9 +45,11 @@ export function explainShot(
   first: boolean,
   skill: SkillProfile,
 ): string {
-  const intro = first
+  const target = first
     ? `Ball in hand: place the cue ball for a ${Math.round(shot.cutDeg)}° cut on the ${shot.ball.num}, into the ${shot.pocket.label}.`
     : `${shot.ball.num} ball into the ${shot.pocket.label} (${Math.round(shot.cutDeg)}° cut).`;
+  const setup = cueSetup(shot.stroke);
+  const intro = setup ? target + ' ' + setup : target;
   if (!next) {
     // Final ball: a Route chosen for safety (no next window to play for), so the
     // cue ball is left clear of a scratch rather than positioned.

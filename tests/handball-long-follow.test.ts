@@ -4,7 +4,7 @@ import { BALL_R, Layout, pocketById } from '../src/table';
 import { INTERMEDIATE } from '../src/skill';
 import { routeCandidates, zoneTargets } from '../src/route';
 import { solve, type PlannedShot } from '../src/solver';
-import { shotGeometry, traceShot, traceShotAtPower } from '../src/shots';
+import { shotGeometry, strokeForRoute, traceShot, traceShotAtPower } from '../src/shots';
 import { zoneBar, zoneValue } from '../src/zone';
 import { surfacesForLayout } from '../src/value';
 
@@ -38,11 +38,13 @@ function firstShotTargets(balls = layout.balls) {
 function expectSpeedRoom(shot: PlannedShot, short: number, long: number) {
   const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket, shot.ghost)!;
   const zone = shot.zone!;
+  const obstacles = [zone.ball, ...zone.obstacles];
   const bar = zoneBar(zone, INTERMEDIATE, 0, shot.windowRef!);
   for (let delta = -short; delta <= long; delta++) {
-    const probe = traceShot(g, shot.type!, shot.travel + delta,
-      [zone.ball, ...zone.obstacles], { sidespin: shot.sidespin });
+    const probe = traceShot(g, shot.type!, shot.travel + delta, obstacles, { sidespin: shot.sidespin });
     expect(probe.outcome).toBe('ok');
+    const stroke = strokeForRoute(g, shot.type!, shot.sidespin, probe.powerTravel, INTERMEDIATE.hitMax, obstacles);
+    expect(stroke).not.toBeNull();
     expect(zoneValue(probe.end, zone, INTERMEDIATE)).toBeGreaterThanOrEqual(bar);
   }
 }
@@ -113,17 +115,19 @@ describe('handball long follow fallback (seed 791175205)', () => {
     const pattern = solve(layout, INTERMEDIATE);
     expect(pattern).not.toBeNull();
     const [first, six, seven] = pattern!.shots;
-    // The 6 is near the opposite end rail. Allow a different stroke or
-    // pocket if it leaves a simple cut and a usable window on the 7.
+    // A single cushion can take the cue ball across the table while
+    // keeping the approach to both the 6 and 7 within two diamonds.
+    expect(first.rails).toBeLessThanOrEqual(1);
+    expect(first.travel).toBeLessThan(100);
     expect(dist(six.cuePos, six.ball.pos)).toBeLessThan(25);
     expect(six.cutDeg).toBeLessThan(30);
-    // The 5 can now reach a short approach to the 6 via both long rails.
-    expect(first.rails).toBeLessThanOrEqual(2);
-    expect(first.travel).toBeLessThan(100);
-    // Both strokes must leave room on either side of the planned pace.
-    expectSpeedRoom(first, 3, 2);
+    expect(six.potProb).toBeGreaterThan(0.8);
+    expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(25);
+    expect(seven.potProb).toBeGreaterThan(0.9);
+    // The opening draw reaches the window at its near edge. Check the
+    // full seven inches of extra pace and both sides of the next leave.
+    expectSpeedRoom(first, 0, 7);
     expectSpeedRoom(six, 2, 5);
-    expect(seven.potProb).toBeGreaterThan(0.8);
     expect(pattern!.score).toBeGreaterThan(0.08);
   });
 });

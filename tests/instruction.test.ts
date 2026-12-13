@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { vec } from '../src/geometry';
-import { shotInstruction, shotName } from '../src/instruction';
+import { cueSetup, shotInstruction, shotName } from '../src/instruction';
 
 const shot = {
   cuePos: vec(10, 10), ghost: vec(20, 10), ball: { num: 8, pos: vec(22, 11) },
@@ -47,4 +47,24 @@ it('names the stroke needed to retain slight backspin after a low hit', () => {
   expect(shotName(drag)).toBe('Drag draw');
   expect(shotInstruction(drag, 9)).toContain('with drag draw');
   expect(shotName({ ...drag, type: 'runThrough' })).toBe('Stun-run-through');
+});
+
+it('gives the clearance angle even for a stop shot', () => {
+  const stroke = { ...shot.stroke, elevation: 11.2 * Math.PI / 180 };
+  const stop = { ...shot, stroke, type: 'stop', cutDeg: 0 } as const;
+  expect(shotInstruction(stop, 9)).toBe('Elevate the cue to 12°.\nHit straight on. Stop the cue ball at contact.');
+});
+
+it('gives the cue adjustment separately from the cut and spin', () => {
+  const play = (degrees: number) => shotInstruction({
+    ...shot, sidespin: 0.25, stroke: { ...shot.stroke, aimAdjustment: degrees * Math.PI / 180 },
+  }, 9);
+  expect(play(-0.57)).toContain('Aim the cue about 0.6° right of the line to contact.\nCut 27° left');
+  expect(play(0.39)).toContain('0.4° left of the line to contact.');
+  expect(play(0.02)).toBe(play(0));
+});
+
+it('keeps the maximum cue elevation at 28 degrees after rounding', () => {
+  const elevation = 28.00000000000001 * Math.PI / 180;
+  expect(cueSetup({ ...shot.stroke, elevation })).toBe('Elevate the cue to 28°.');
 });
