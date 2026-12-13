@@ -6,10 +6,18 @@ We rejected recursive on-demand gating (each `onwardControl` probing a gated nex
 
 Each surface is normalized to its own peak before use as a gate target: chained values are products and shrink with rack depth, so the absolute CONTROL_SAT bar would drown the signal on long racks. The gate thus reads "can the cue ball reach a spot worth ≥ 60% of the best still available for the rest of the rack". This follows the same relative-to-best philosophy as ZONE_RELATIVE.
 
-## Consequences
+## Original consequences
 
 - The gate is a feasibility prior, not a maximizer: it saturates, so it must only filter dead futures and never *rank* near-tied candidates. Ranking the ball-in-hand placements by gated value regressed the side-hanger golden (the rigid straight-in stop placement outranked the angled placement that flows to the next ball, and the exact eNext search never saw the angled seed). `initialNodes` keeps pot-only ranking and uses the gate only to discard placements whose rest-of-rack value is zero.
 - The reported score is untouched (ADR-0002): P(pot) factors stay pot-only, and the future is still measured exactly by the eNext chain. Surfaces only shape which zones, bars and candidates the search and renderer see.
 - Bilinear interpolation smears `zoneValue`'s hard zeros (ball shadows, clearance rings) by under a grid cell. The error enters only at gate depth ≥ 2. The immediate next zone is always measured with exact `zoneValue`, so far-future requirements are coarse, which matches how fuzzy they really are.
 - A dead surface (ball pottable from nowhere) gates the level above as "no gate" rather than zeroing it, so the failure surfaces at the dead ball's own zone targets, exactly where it did before.
 - Surfaces depend only on Layout and forced ball order, so `generatePuzzle`'s solve-to-validate retries rebuild them per candidate layout. At ~110 ms per 9-ball build this is a real share of generation cost. Coarsening the grid is the lever if generation ever needs to be faster.
+
+## Amendment for [#53](https://github.com/frendsick/pool-pattern-solver/issues/53)
+
+The feasibility gate still filters Ball in Hand placements. Full search
+also reads the surfaces to compare recoveries after a speed or aim error.
+This estimate can change the relative value of two Routes. The beam
+prices the planned next stroke separately, as described in
+[ADR-0002](./0002-run-out-probability-as-pattern-score.md).

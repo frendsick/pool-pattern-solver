@@ -7,6 +7,8 @@ import { Vec, add, sub, scale, norm, rotate, dist, cross, segmentClearsCircle } 
 import { BALL_R, CUE_OBSTACLE_CLEARANCE, TABLE_W, TABLE_H, MIN_X, MAX_X, MIN_Y, MAX_Y, Pocket, onTable } from './table';
 import {
   ShotGeometry,
+  ShotType,
+  Sidespin,
   MOVING_SHOTS,
   SIDESPINS,
   shotGeometry,
@@ -19,9 +21,11 @@ import {
 } from './shots';
 import {
   SkillProfile,
+  ExitStep,
   DIST_NODES,
   DIST_WEIGHTS,
   distanceSigma,
+  directionSigma,
   potProbability,
   routeReliability,
   sidespinReliability,
@@ -73,6 +77,8 @@ export interface ZoneContext {
   nextValue?: NextValueFn;
   /** Lazy memo for onwardControl, see cachedOnwardControl. */
   controlMemo?: Map<number, number>;
+  /** Exit spread changes control for sampled leaves only. */
+  recoveryMemo?: Map<number, number>;
 }
 
 export function zoneContext(
@@ -184,6 +190,11 @@ export function proximity(d: number): number {
   return 1 - (1 - POSITION_FLOOR) * Math.pow(t, 1.5);
 }
 
+/** Position cost common to the next pot and a finish at the chosen pace. */
+export function positionComfort(cue: Vec, cueDir: Vec, dBall: number): number {
+  return railComfort(cue, cueDir) * ballComfort(dBall) * proximity(dBall);
+}
+
 // Onward control: reaching a spot worth >= CONTROL_SAT on the next ball earns
 // full credit; weaker reachability scales the zone value down proportionally.
 const CONTROL_SAT = 0.6;
@@ -198,6 +209,26 @@ function bestNextValue(p: Vec, z: ZoneContext, skill: SkillProfile): number {
     if (v > best) best = v;
   }
   return best;
+}
+
+// Compare exits from an imperfect leave with ordinary arrival uncertainty.
+// Five points match the variance along and across the last leg. This local
+// approximation can miss a change of cushion near a jaw. The forward search
+// traces the selected Route's samples through those contacts.
+function exitExpectation(
+  st: ExitStep, g: ShotGeometry, type: ShotType, sidespin: Sidespin,
+  z: ZoneContext, skill: SkillProfile,
+): number {
+  const center = bestNextValue(st.point, z, skill);
+  if (!center) return 0;
+  const along = Math.sqrt(3) * distanceSigma(type, st.travel, st.rails, skill, g.dCueGhost);
+  const across = Math.sqrt(3) * st.travel * directionSigma(
+    type, st.rails, skill, g.dCueGhost, { g, pocket: g.pocket }, false, sidespin,
+  );
+  const pair = (offset: Vec) =>
+    bestNextValue(add(st.point, offset), z, skill) + bestNextValue(sub(st.point, offset), z, skill);
+  const { x, y } = st.dirAt;
+  return (2 * center + pair(scale(st.dirAt, along)) + pair({ x: -y * across, y: x * across })) / 6;
 }
 
 /**
@@ -215,7 +246,7 @@ function bestNextValue(p: Vec, z: ZoneContext, skill: SkillProfile): number {
  * mostly offers the aim line itself, which is exactly why straight position
  * is rigid.
  */
-function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): number {
+function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile, recovery: boolean): number {
   const sat = (v: number) => Math.min(1, v / CONTROL_SAT);
   let best = 0;
   if (isStraight(g)) {
@@ -251,7 +282,9 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
         g, type, sidespin, z.obstacles, skill, CONTROL_STEP, CONTROL_RANGE, locus, line, () => best / forced,
       )) {
         if (st.ease * forced <= best) continue;
-        const v = sat(bestNextValue(st.point, z, skill)) * forced * st.ease;
+        const next = recovery ? exitExpectation(st, g, type, sidespin, z, skill)
+          : bestNextValue(st.point, z, skill);
+        const v = sat(next) * forced * st.ease;
         if (v > best) best = v;
         if (best >= spinCap - 1e-9) break;
       }
@@ -269,19 +302,26 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
  * zoneValue cheap enough for the route search to use the same gated zones
  * the renderer draws.
  */
-function cachedOnwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): number {
+function cachedOnwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile, recovery = false): number {
   const side = cross(g.aim, g.cueDir) >= 0 ? 1 : 0;
   // Both screening passes use coarser bins.
   const screen = z.mode !== 'full';
   const cutB = Math.round(g.cut * ((screen ? 90 : 180) / Math.PI));
   const distB = Math.min(63, Math.round(g.dCueGhost / (screen ? 12 : 6)));
   const key = (isStraight(g) ? 131072 : 0) + side * 65536 + cutB * 64 + distB;
-  const memo = (z.controlMemo ??= new Map());
+  const memo = recovery ? (z.recoveryMemo ??= new Map()) : (z.controlMemo ??= new Map());
   const hit = memo.get(key);
   if (hit !== undefined) return hit;
-  const v = onwardControl(g, z, skill);
+  const v = onwardControl(g, z, skill, recovery);
   memo.set(key, v);
   return v;
+}
+
+/** Best onward Route from this arrival, including its typical spread. */
+export function recoveryControl(cue: Vec, z: ZoneContext, skill: SkillProfile): number {
+  if (!z.nextValue && !z.next.length) return 1;
+  const g = shotGeometry(cue, z.ball, z.pocket);
+  return g ? cachedOnwardControl(g, z, skill, true) : 0;
 }
 
 /**
@@ -311,7 +351,7 @@ export function zoneValue(
   if (!cuePathClear(c, g.ghost, z.obstacles)) return 0;
   const pot = potProbability(g, z.pocket, skill);
   if (pot <= 0) return 0;
-  let v = pot * railComfort(c, g.cueDir) * ballComfort(dBall) * obstComfort * proximity(dBall);
+  let v = pot * positionComfort(c, g.cueDir, dBall) * obstComfort;
   if (z.next.length > 0 || z.nextValue) {
     const control = cachedOnwardControl(g, z, skill);
     // Keep dead ends out of sampled leaves. A viable exit pays its actual

@@ -210,11 +210,11 @@ describe('golden: recover from an imperfect leave', () => {
     expect(eight.potProb).toBeGreaterThan(0.9);
   });
 
-  it('keeps more than six inches of room from above the pot line on the 6', () => {
+  it('keeps a full diamond of room from above the pot line on the 6', () => {
     const example = rack('6 from above the pot line', [73, 31], [45, 28], [23, 16], [69, 28], [79, 40]);
     const [six, seven] = play(example);
-    expectSpeedRoom(six, 4, 3);
-    expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(25);
+    expectSpeedRoom(six, 7, 7);
+    expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(27);
     expect(seven.cutDeg).toBeLessThan(35);
   });
 });
