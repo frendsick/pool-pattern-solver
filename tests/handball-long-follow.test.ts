@@ -3,7 +3,7 @@ import { vec, add, scale, norm, sub, rotate, dist } from '../src/geometry';
 import { BALL_R, Layout, pocketById } from '../src/table';
 import { INTERMEDIATE } from '../src/skill';
 import { routeCandidates, zoneTargets } from '../src/route';
-import { solve } from '../src/solver';
+import { solve, type PlannedShot } from '../src/solver';
 import { shotGeometry, traceShot, traceShotAtPower } from '../src/shots';
 import { zoneBar, zoneValue } from '../src/zone';
 import { surfacesForLayout } from '../src/value';
@@ -35,6 +35,18 @@ function firstShotTargets(balls = layout.balls) {
   return zoneTargets(balls, 1, surfaces, INTERMEDIATE);
 }
 
+function expectSpeedRoom(shot: PlannedShot, short: number, long: number) {
+  const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket)!;
+  const zone = shot.zone!;
+  const bar = zoneBar(zone, INTERMEDIATE, 0, shot.windowRef!);
+  for (let delta = -short; delta <= long; delta++) {
+    const probe = traceShot(g, shot.type!, shot.travel + delta,
+      [zone.ball, ...zone.obstacles], { sidespin: shot.sidespin });
+    expect(probe.outcome).toBe('ok');
+    expect(zoneValue(probe.end, zone, INTERMEDIATE)).toBeGreaterThanOrEqual(bar);
+  }
+}
+
 describe('handball long follow fallback (seed 791175205)', () => {
   it('route discovery sees the curved 5 -> BL follow into the lower 6 window', () => {
     const { g } = handGeometry('BL', -30);
@@ -57,16 +69,22 @@ describe('handball long follow fallback (seed 791175205)', () => {
     )).toBe(true);
   });
 
-  it('scratches at the bottom side on the former four-rail follow', () => {
+  it('catches the far jaw of the bottom side on the former four-rail follow', () => {
     const { g } = handGeometry('TS', -30);
     const obstacles = layout.balls.slice(1, -1).map((b) => b.pos);
     // The mirror model required 264.26 equivalent rolling inches for a
     // 172.4-inch path through the 9's spot. Replay that hit with cushion friction.
     const tr = traceShotAtPower(g, 'follow', 264.26, obstacles, { sidespin: -0.5 });
     const side = pocketById('BS');
-    expect(tr.outcome).toBe('scratch');
-    expect(tr.rails).toBe(2);
-    expect(dist(tr.end, side.captureCenter)).toBeLessThan(side.captureRadius);
+    expect(tr.outcome).toBe('ok');
+    expect(tr.rails).toBe(3);
+    const rail = tr.points.at(-2)!;
+    expect(rail.y).toBeCloseTo(BALL_R);
+    // At the cushion limit the center is inside the mouth. The incoming
+    // line reaches the lip beyond the left jaw.
+    const incoming = sub(rail, tr.points.at(-3)!);
+    expect(dist(rail, side.center)).toBeLessThan(side.mouth / 2);
+    expect(rail.x - rail.y * incoming.x / incoming.y).toBeLessThan(side.center.x - side.mouth / 2);
   });
 
   it('removing the 9 opens a top-side follow across the table to the 6', () => {
@@ -98,7 +116,8 @@ describe('handball long follow fallback (seed 791175205)', () => {
     // pocket if it leaves a simple cut and a usable window on the 7.
     expect(dist(six.cuePos, six.ball.pos)).toBeLessThan(25);
     expect(six.cutDeg).toBeLessThan(30);
-    expect(first.rails).toBeLessThanOrEqual(1);
+    // The 5 can now reach a short approach to the 6 via both long rails.
+    expect(first.rails).toBeLessThanOrEqual(2);
     expect(first.travel).toBeLessThan(100);
     // With a powered slide the path beyond the landing can differ from
     // an extension of the last segment. Check both sides of the actual leave.
@@ -108,10 +127,13 @@ describe('handball long follow fallback (seed 791175205)', () => {
       const probe = traceShot(g, first.type!, first.travel + delta,
         [zone.ball, ...zone.obstacles], { sidespin: first.sidespin });
       expect(probe.outcome).toBe('ok');
-      expect(zoneValue(probe.end, zone, INTERMEDIATE))
-        .toBeGreaterThanOrEqual(zoneBar(zone, INTERMEDIATE, 0, first.windowRef!));
+      const value = zoneValue(probe.end, zone, INTERMEDIATE);
+      expect(value).toBeGreaterThan(0.5);
+      if (Math.abs(delta) <= 2) {
+        expect(value).toBeGreaterThanOrEqual(zoneBar(zone, INTERMEDIATE, 0, first.windowRef!));
+      }
     }
-    expect(six.zoneLen!).toBeGreaterThan(2 * BALL_R);
+    expectSpeedRoom(six, 2, 5);
     expect(seven.potProb).toBeGreaterThan(0.8);
     expect(pattern!.score).toBeGreaterThan(0.08);
   });

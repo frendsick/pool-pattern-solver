@@ -25,17 +25,18 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
 | Module | Lines | Responsibility | Imports (project) |
 | --- | --- | --- | --- |
 | `geometry.ts` | 71 | 2D vector math, ray/segment-circle intersection, reflection. Pure, leaf. | None |
-| `table.ts` | 106 | Table dimensions, pockets, `Ball`/`Layout` types, `effectiveAcceptance`, `onTable`. | `geometry` |
+| `table.ts` | 94 | Table dimensions, jaw and shelf measurements, `Ball` and `Layout` types, `onTable`. | `geometry` |
 | `stroke.ts` | 128 | Cue-ball speed and spin from launch to contact, inverse stroke and tip limits. | None |
 | `cushion.ts` | 71 | Cushion impulse, roll-out and sidespin decay between contacts. | `geometry`, `stroke`, `table` |
-| `shots.ts` | 592 | Shot Types, stroke verification, 30°-rule carom path, power and distance traces, obstacle and scratch clearance (ADR-0001/0003/0007). | `cushion`, `geometry`, `stroke`, `table` |
-| `skill.ts` | 617 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `INTERMEDIATE` is the shipped profile. | `geometry`, `table`, `shots`, `stroke` |
-| `execution.ts` | 125 | Joint pot, scratch and position probabilities from sampled strokes. | `geometry`, `shots`, `skill`, `stroke`, `table` |
+| `pocket.ts` | 89 | Jaw openings, shelf depth, selected mouth target and scratch checks. | `geometry`, `stroke`, `table` |
+| `shots.ts` | 592 | Shot Types, stroke verification, 30°-rule carom path, power and distance traces, obstacle and scratch clearance (ADR-0001/0003/0007). | `cushion`, `geometry`, `pocket`, `stroke`, `table` |
+| `skill.ts` | 609 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `INTERMEDIATE` is the shipped profile. | `geometry`, `pocket`, `shots`, `stroke`, `table` |
+| `execution.ts` | 127 | Joint pot, scratch and position probabilities from sampled strokes. | `geometry`, `pocket`, `shots`, `skill`, `stroke`, `table` |
 | `zone.ts` | 695 | Position Window: the `zoneValue` scoring field + `zonePolygons` render approximation. `zoneContext`, `zonePeak`, `zoneBar`, rail-band/proximity logic. | `geometry`, `table`, `shots`, `skill` |
 | `value.ts` | 166 | Backward value surfaces (ADR-0004): `V_k` rasters built from the 9 down, the shared onward-control gate (`gateFor`, `surfacesForLayout`, `zoneInputsForBall`). | `geometry`, `table`, `skill`, `zone` |
-| `route.ts` | 774 | Route proposals, `evaluateRoute`, `recoveryValue` and `finalSafetyRoute`. | `execution`, `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `stroke` |
+| `route.ts` | 774 | Route proposals, `evaluateRoute`, `recoveryValue` and `finalSafetyRoute`. | `execution`, `geometry`, `pocket`, `shots`, `skill`, `stroke`(types), `table`, `value`, `zone` |
 | `seed.ts` | 187 | Ball-in-hand seeds: angle×distance grid per pocket + shotline-aligned `alignedCuts`. Produces the beam search's `initialNodes`. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `solver`(types) |
-| `solver.ts` | 532 | Beam search over Patterns. `solve`, `solveFromCue`, `previewLegFromCue`, `expandNodes`, `finalize`. The orchestrator. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `seed`, `explain`, `stroke` |
+| `solver.ts` | 581 | Beam search over Patterns. `solve`, `solveFromCue`, `previewLegFromCue`, `expandNodes`, `finalize`. The orchestrator. | `explain`, `geometry`, `pocket`, `route`, `seed`, `shots`, `skill`, `stroke`(types), `table`, `value`, `zone` |
 | `explain.ts` | 65 | Turns a `PlannedShot` into one human-readable sentence. | `geometry`, `shots`, `skill`, `solver`(types) |
 | `generator.ts` | 110 | Solver-validated layout generation: rejection-sample positions, `solve`, accept on score. `mulberry32` seeded RNG. | `geometry`, `table`, `skill`, `solver`, `shots` |
 | `generator.worker.ts` | 9 | Runs the existing generator in a Web Worker. | `generator`, `generation` |
@@ -127,6 +128,7 @@ scoring each leg against those backward surfaces.
  │       │  zoneTargets(k)         pockets+windows reachable for ball k   [route.ts]
  │       │       │
  │       │       ▼
+ │       │  pocketAlternatives()   compare off-center aim points       [solver.ts]
  │       │  routeCandidates(...)   per node: enumerate pocket × shot type [route.ts]
  │       │       │                 × power, FAST prune by zone merit.    [shots.ts]
  │       │       │                 Held to best pocket's 80% bar (strict),

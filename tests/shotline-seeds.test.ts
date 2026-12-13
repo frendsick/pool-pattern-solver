@@ -51,14 +51,14 @@ describe('shotline-aligned seeds (image #31)', () => {
     const tsCuts = nodes
       .filter((n) => n.pending.pocket.id === 'TS')
       .map((n) => (n.pending.g.cut * 180) / Math.PI);
-    // The aligned fold cut is absent from the retained fixed-grid seeds.
-    expect(tsCuts.some((c) => c > 10.5 && c < 16.5)).toBe(true);
+    // The grid now retains a 15° cut. The aligned 12° cut is still unique.
+    expect(tsCuts.some(c => Math.round(c) === 12)).toBe(true);
     // and without next-ball targets the grid alone does not have it
     const bare = initialNodes(layout, INTERMEDIATE, surfaces);
     const bareCuts = bare
       .filter((n) => n.pending.pocket.id === 'TS')
       .map((n) => (n.pending.g.cut * 180) / Math.PI);
-    expect(bareCuts.some((c) => c > 10.5 && c < 16.5)).toBe(false);
+    expect(bareCuts.some(c => Math.round(c) === 12)).toBe(false);
   });
 
   it('the top-rail fold down the 6 -> BR line is generated and priced as a real route', () => {

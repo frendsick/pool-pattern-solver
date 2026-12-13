@@ -88,7 +88,8 @@ describe('simpler routes over long multi-rail follow', () => {
     expect(s8.rails).toBe(0);
     expect(s8.travel).toBeLessThan(30);
     expect(dist(s8.landing!, s8.ball.pos)).toBeLessThan(25);
-    expect(s8.zoneLen).toBeGreaterThan(10);
+    // A shorter Route can spend its entire length inside the window.
+    expect(s8.zoneLen!).toBeGreaterThanOrEqual(Math.min(10, s8.travel) - 1e-8);
     expect(pattern!.shots[4].cutDeg).toBeLessThan(15);
   });
 });

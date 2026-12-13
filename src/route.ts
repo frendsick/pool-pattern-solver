@@ -15,6 +15,7 @@ import {
   angleBetween,
 } from './geometry';
 import { evaluateStroke } from './execution';
+import { opening } from './pocket';
 import type { Stroke } from './stroke';
 import { Ball, Pocket, POCKETS } from './table';
 import {
@@ -422,8 +423,7 @@ export function pocketRisk(path: Vec[]): number {
   let worst = 1;
   for (const p of POCKETS) {
     const clear =
-      nearestApproach(path, p.captureCenter, (seg) => angleBetween(seg, p.facing) <= p.acceptance) -
-      p.captureRadius;
+      nearestApproach(path, p.center, (seg) => opening(p, norm(seg)) !== null) - p.mouth / 2;
     worst = Math.min(worst, rampPenalty(clear, SCRATCH_MARGIN, SCRATCH_FLOOR));
   }
   return worst;

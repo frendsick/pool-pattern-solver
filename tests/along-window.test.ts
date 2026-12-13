@@ -2,7 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { vec, add, scale, rotate, norm, sub, angleBetween } from '../src/geometry';
 import { BALL_R, Layout, pocketById } from '../src/table';
 import { INTERMEDIATE, powerFactor } from '../src/skill';
-import { solve, solveFromCue } from '../src/solver';
+import { solve, zoneTargets } from '../src/solver';
+import { routeCandidates } from '../src/route';
+import { shotGeometry } from '../src/shots';
+import { surfacesForLayout } from '../src/value';
 
 // Image #30 (2026-06-12, round 19): ball in hand on a 5-9 layout. The solver
 // potted the 5 bottom-right and sent a one-rail follow UP across the 6's
@@ -40,11 +43,15 @@ describe('along-the-window follow (image #30, round 19)', () => {
     const aim = norm(sub(pocketById('TR').target, ball));
     const ghost = sub(ball, scale(aim, 2 * BALL_R));
     const cue = add(ghost, scale(rotate(scale(aim, -1), -10 * Math.PI / 180), 8));
-    const pattern = solveFromCue(layout, INTERMEDIATE, 0, cue)!;
-    expect(pattern).not.toBeNull();
-    const s1 = pattern.shots[0];
-    expect(s1.pocket.id).toBe('TR');
-    expect(s1.type).toBe('follow');
+    // The whole Pattern can now favor a short touch of low with a
+    // different aim on the 5. Check the original follow on its own merits.
+    const g = shotGeometry(cue, ball, pocketById('TR'))!;
+    const targets = zoneTargets(layout.balls, 1, surfacesForLayout(layout, INTERMEDIATE), INTERMEDIATE);
+    const obstacles = layout.balls.slice(1).map(b => b.pos);
+    const candidates = routeCandidates(g, obstacles, targets, INTERMEDIATE, false);
+    const s1 = candidates.find(c => c.type === 'follow' && c.nextPocket.id === 'BL' &&
+      c.zoneLen! > 12 && c.entryDeg! < 15)!;
+    expect(s1).toBeDefined();
     expect(s1.rails).toBeGreaterThanOrEqual(1);
     expect(s1.rails).toBeLessThanOrEqual(2);
     // The path's final leg runs close to the 6 -> BL line (the window's
@@ -58,8 +65,8 @@ describe('along-the-window follow (image #30, round 19)', () => {
     expect(s1.zoneLen!).toBeGreaterThan(12);
     // Check the leave itself. The rest of the rack also prices the
     // rebounds on the 7 and 8, which tell us little about this approach.
-    expect(pattern.shots[1].pocket.id).toBe('BL');
-    expect(pattern.shots[1].cutDeg).toBeLessThan(30);
+    const six = shotGeometry(s1.landing, layout.balls[1].pos, s1.nextPocket)!;
+    expect(six.cut * 180 / Math.PI).toBeLessThan(30);
     expect(s1.entryDeg).toBeLessThan(15);
   });
 

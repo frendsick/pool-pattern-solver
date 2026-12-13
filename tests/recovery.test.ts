@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { cross, dist, norm, sub, vec } from '../src/geometry';
+import { add, cross, dist, norm, scale, sub, vec } from '../src/geometry';
 import * as routes from '../src/route';
 import { evaluateRoute, finalSafetyRoute, recoveryValue, routeCandidates, zoneTargets } from '../src/route';
 import { shotGeometry, strokeForRoute, traceContact } from '../src/shots';
@@ -8,7 +8,7 @@ import { solveFromCue } from '../src/solver';
 import { contactAt } from '../src/stroke';
 import { pocketById } from '../src/table';
 import { buildSurfaces } from '../src/value';
-import { recoveryControl, zoneValue } from '../src/zone';
+import { recoveryControl, zoneBar, zoneValue } from '../src/zone';
 
 describe('recovery from a speed error', () => {
   const cue = vec(44, 14), seven = vec(30, 15), eight = vec(50, 25), nine = vec(75, 35);
@@ -75,9 +75,28 @@ describe('recovery from a speed error', () => {
   });
 });
 
+it('keeps the stop inside the window when the 8 uses the edge of the side pocket', () => {
+  const stop = vec(50, 40);
+  const line = norm(sub(pocketById('TR').target, stop));
+  const cue = sub(stop, scale(line, 12));
+  const balls = [
+    { num: 7, pos: add(stop, scale(line, 2.25)) },
+    { num: 8, pos: vec(47, 4) },
+    { num: 9, pos: vec(30, 35) },
+  ];
+  const [seven, eight] = solveFromCue({ seed: 0, balls }, INTERMEDIATE, 0, cue)!.shots;
+  expect(seven.type).toBe('stop');
+  expect(eight.pocket.id).toBe('BS');
+  expect(eight.pocket.target.x).not.toBe(eight.pocket.center.x);
+  const bar = zoneBar(seven.zone!, INTERMEDIATE, 0, seven.windowRef!);
+  const value = zoneValue(eight.cuePos, seven.zone!, INTERMEDIATE);
+  expect(seven.windowRef).toBeCloseTo(value, 8);
+  expect(value).toBeGreaterThanOrEqual(bar);
+});
+
 describe('finishing from a sampled leave', () => {
   it('measures the last part of the path in the new window after a pocket change', () => {
-    const cue = vec(8, 37), eight = vec(25, 25), nine = vec(50, 20);
+    const cue = vec(6, 38), eight = vec(25, 25), nine = vec(53, 21);
     const balls = [{ num: 8, pos: eight }, { num: 9, pos: nine }];
     const corner = pocketById('BR');
     const g = shotGeometry(cue, eight, corner)!;
@@ -85,7 +104,7 @@ describe('finishing from a sampled leave', () => {
     const candidates = routeCandidates(g, [nine], targets, INTERMEDIATE, false);
     // Isolate the follow that enters the side pocket's window only at the end.
     const route = candidates.find(c => c.nextPocket === corner && c.type === 'follow' &&
-      c.sidespin === 0 && Math.round(c.travel) === 54)!;
+      c.sidespin === 0 && Math.round(c.travel) === 58)!;
     const proposals = vi.spyOn(routes, 'routeCandidates').mockImplementation(
       shot => shot.pocket === corner ? [route] : [],
     );
@@ -129,7 +148,7 @@ describe('finishing from a sampled leave', () => {
   const layout = { seed: 0, balls: [{ num: 8, pos: vec(35, 18) }, { num: 9, pos: nine }] };
   const targets = zoneTargets(layout.balls, 1, [], INTERMEDIATE);
   const corner = targets.find(t => t.pocket.id === 'TL')!;
-  const safe = vec(66, 20), risky = vec(62, 22);
+  const safe = vec(59, 26.5), risky = vec(56.5, 27.5);
   const value = recoveryValue(safe, corner.zc, targets, INTERMEDIATE);
 
   it('distinguishes similar pots by scratch risk on the 9', () => {

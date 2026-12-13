@@ -6,12 +6,14 @@
 import {
   Vec,
   add,
+  dot,
   scale,
   norm,
   sub,
   dist,
 } from './geometry';
 import type { Stroke } from './stroke';
+import { aimAt } from './pocket';
 import { BALL_R, Ball, Layout, Pocket, POCKETS } from './table';
 import {
   ShotGeometry,
@@ -88,6 +90,8 @@ export interface Pattern {
 
 const BEAM = 40;
 const EVAL_CAP = 130;
+const CHEAT_NODES = 4;
+const CHEAT_OFFSET = BALL_R / 2;
 const SCREEN_BEAM = 8;
 const SCREEN_EVAL_CAP = 32;
 const SCREEN_GRID_STEP = 5;
@@ -170,6 +174,32 @@ interface RouteCandidate extends RouteLanding {
   proxy: number;
 }
 
+// Keep backward surfaces and screening centered. Reprice the pot before
+// proposing Routes so that a better leave must pay for a smaller margin.
+function pocketAlternatives(node: Node, obstacles: Vec[], skill: SkillProfile): Node[] {
+  const { pending: p } = node;
+  // Skip small shifts the player cannot resolve through the ordinary
+  // object-ball direction error, especially on long or shallow pots.
+  const lateral = CHEAT_OFFSET * dot(p.g.aim, p.pocket.facing);
+  if (lateral < p.g.dBallPocket * skill.throwSigma) return [];
+  const alternatives: Node[] = [];
+  for (const offset of [-CHEAT_OFFSET, CHEAT_OFFSET]) {
+    const pocket = aimAt(p.pocket, offset);
+    const zc = zoneContext(p.ball.pos, pocket, obstacles);
+    const potProb = zoneValue(p.cuePos, zc, skill);
+    if (!potProb) continue;
+    const g = shotGeometry(p.cuePos, p.ball.pos, pocket);
+    if (!g) continue;
+    const ratio = potProb / p.potProb;
+    const factor = p.fromHand ? ratio : Math.min(1, ratio);
+    alternatives.push({
+      ...node, score: node.score * factor, sortKey: node.sortKey * factor,
+      pending: { ...p, g, pocket, potProb },
+    });
+  }
+  return alternatives;
+}
+
 export function expandNodes(
   nodes: Node[],
   balls: Ball[],
@@ -194,9 +224,23 @@ function expandPass(
 ): Node[] {
   const obstacles = [nextBall.pos, ...laterPos];
   const candidates: RouteCandidate[] = [];
-  for (const node of nodes) {
+  function propose(node: Node) {
+    let best = 0;
     for (const l of routeCandidates(node.pending.g, obstacles, targets, skill, lenient, mode)) {
-      candidates.push({ ...l, node, proxy: node.score * l.merit });
+      const proxy = node.score * l.merit;
+      candidates.push({ ...l, node, proxy });
+      best = Math.max(best, proxy);
+    }
+    return best;
+  }
+  const parents = nodes.map(node => ({ node, best: propose(node) }));
+  if (mode === 'full') {
+    // Sample both sides of the mouth for the leading distinct parent
+    // shots. A fixed cue has few parents, including straight shots with
+    // no useful exit through center.
+    if (parents.length > CHEAT_NODES) parents.sort((a, b) => b.best - a.best);
+    for (const { node } of parents.slice(0, CHEAT_NODES)) {
+      for (const alternative of pocketAlternatives(node, obstacles, skill)) propose(alternative);
     }
   }
   candidates.sort((a, b) => b.proxy - a.proxy);
@@ -292,6 +336,11 @@ function resolveShotZones(
     const next = shots[i + 1];
     const { obstacles, gate } = zoneInputsForBall(balls, firstBallIndex + i + 1, surfaces);
     const zc = zoneContext(next.ball.pos, next.pocket, obstacles, [], gate);
+    if (dist(next.pocket.target, next.pocket.center) > 0) {
+      // The incoming interval used the center of the pocket. The new aim
+      // changes the cut even when the cue ball stops at the same point.
+      shot.windowRef = zoneValue(next.cuePos, zc, skill);
+    }
     shot.zone = zc;
     if (!shot.path || shot.zoneLen === null) continue;
     const bar = zoneBar(zc, skill, 0, shot.windowRef ?? Infinity);
@@ -312,7 +361,7 @@ function resolveShotZones(
             runEntryDir = d;
             inside = true;
           }
-          run += WALK_STEP;
+          run += Math.min(WALK_STEP, segLen - t);
         } else {
           inside = false;
         }
