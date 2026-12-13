@@ -18,7 +18,19 @@ npm test        # unit tests + golden principle scenarios
 npm run build   # type-check + production bundle
 ```
 
-The URL hash stores the layout seed and ball count (`#s=12345&n=3`).
+Choose **Intermediate**, **Advanced**, or **Professional** under **Skill profile**
+to compare Patterns on the same Layout. The object balls stay in place.
+The solver can choose a new opening cue position unless you placed the cue
+yourself. It keeps your exact placements if it can complete the Pattern
+and each Alternative Leave still falls inside the new Position Window.
+Otherwise the previous profile stays active. Use **Reset cue** on the
+whole Pattern to clear your placements before switching.
+
+The URL stores the seed and ball count (`#s=12345&n=3`). Older links use
+Intermediate. A link such as `#s=12345&n=3&skill=professional&generated=intermediate`
+recreates the balls with Intermediate and solves them with Professional.
+Manual cue placements last only until you reload or change Layouts.
+
 Select **Reveal pattern** to see the cue route and Position Window.
 **Total balls** sets the number of object balls in the starting layout.
 Tap the current ball to select another shot or see the whole Pattern.
@@ -49,6 +61,7 @@ installed app. The `autoUpdate` service worker swaps its cache on next launch.
 ## Documentation
 
 - [Architecture](./architecture.md): module map, layering, and data flow.
+- [Skill Profile calibration](./docs/skill-profiles.md) explains the measurements and assumptions.
 - [Solver guide](./docs/solver-guide.md): solver behavior and tuning ownership.
 - [Domain language](./CONTEXT.md): canonical terminology.
 - [Design decisions](./docs/adr/): preserved architectural decisions.
