@@ -1,3 +1,4 @@
+import { aimStroke, cueClearance } from './clearance';
 import { decaySpin } from './cushion';
 import { cross, dot, rotate, type Vec } from './geometry';
 import {
@@ -41,7 +42,10 @@ function adjustAim(g: ShotGeometry, angle: number) {
 // A scan needs a common landing locus. Estimate throw once per action and
 // spin at the softest playable pace. Re-solve at each chosen Route's power.
 export function exitGeometry(g: ShotGeometry, type: ShotType, sidespin: Sidespin, obstacles: Vec[]) {
-  const hit = minimumStrokeHit(g, type, sidespin);
+  // Sidespin moves the shaft. Check its compensated line at each power.
+  const minHeight = sidespin ? undefined : cueClearance(g, obstacles)?.minHeight;
+  const hit = minimumStrokeHit(g, type, sidespin, minHeight);
+  if (!Number.isFinite(hit)) return null;
   const adjusted = adjustAim(g, plannedThrow(g, type, sidespin, hit));
   return adjusted && cuePathClear(g.cue, adjusted.ghost, obstacles) ? adjusted : null;
 }
@@ -52,7 +56,7 @@ export function exitGeometry(g: ShotGeometry, type: ShotType, sidespin: Sidespin
  * a cushion can leave no usable solution.
  */
 function compensate<T extends { hit: number }>(
-  base: ShotGeometry, type: ShotType, sidespin: Sidespin, strike: (g: ShotGeometry) => T,
+  base: ShotGeometry, type: ShotType, sidespin: Sidespin, strike: (g: ShotGeometry) => T | null,
 ) {
   let g = base;
   let angle = 0;
@@ -60,6 +64,7 @@ function compensate<T extends { hit: number }>(
   let previousError = 0;
   for (let i = 0; i < 8; i++) {
     const result = strike(g);
+    if (!result) return null;
     const error = plannedThrow(g, type, sidespin, result.hit) - angle;
     // At minimum pace even a small direction error can leave the ball
     // short of the shelf. Converge within its distance tolerance.
@@ -85,15 +90,19 @@ export interface PotStroke {
 
 /** Keep the same action across the window. A longer approach can require
  * more pace to retain the selected spin, which also changes the throw. */
-export function potGeometry(base: ShotGeometry, stroke: PotStroke, hitMax: number) {
+export function potGeometry(base: ShotGeometry, stroke: PotStroke, hitMax: number, obstacles: Vec[] = []) {
   const { type, sidespin } = stroke;
-  const pot = compensate(base, type, sidespin, g => ({
-    hit: Math.max(stroke.hit, minimumStrokeHit(g, type, sidespin)),
-  }));
+  const pot = compensate(base, type, sidespin, g => {
+    const minHeight = sidespin ? undefined : cueClearance(g, obstacles)?.minHeight;
+    const hit = Math.max(stroke.hit, minimumStrokeHit(g, type, sidespin, minHeight));
+    return Number.isFinite(hit) ? { hit } : null;
+  });
   if (!pot) return null;
   const { g, result: { hit } } = pot;
   const launch = strokeForContact(g.dCueGhost, hit, contactRoll(type), sidespin, hitMax);
-  return launch ? { g, hit } : null;
+  if (!launch) return null;
+  const delivery = aimStroke(launch, g, obstacles, sidespin, hitMax);
+  return delivery ? { g, hit, delivery } : null;
 }
 
 /** Trace each trial from the corrected contact, including cushion losses. */
@@ -107,14 +116,20 @@ export function tracePot(
     if (finish) {
       // Rail losses can already supply the required impact speed. Otherwise
       // try the firmer stroke needed to retain this spin over the approach.
-      const minimum = minStrokeTravel(g, type);
+      const minimum = minStrokeTravel(g, type, cueClearance(g, obstacles)?.minHeight);
+      if (!Number.isFinite(minimum)) return null;
       if (travel < minimum && trace.powerTravel < minimum) {
         travel = minimum;
         trace = traceShot(g, type, travel, obstacles, { sidespin });
       }
     }
     const powerTravel = trace.outcome === 'scratch' ? Math.max(trace.powerTravel, travel) : trace.powerTravel;
-    const hit = hitDistance(g, type, powerTravel);
+    // A stop can need more energy to clear the rail without changing
+    // cue travel. Check the pocket at the speed the player can deliver.
+    const hit = type === 'stop'
+      ? minimumStrokeHit(g, type, sidespin, cueClearance(g, obstacles)?.minHeight)
+      : hitDistance(g, type, powerTravel);
+    if (!Number.isFinite(hit)) return null;
     return { trace, travel, powerTravel, hit };
   });
   if (!pot || !cuePathClear(base.cue, pot.g.ghost, obstacles)) return null;

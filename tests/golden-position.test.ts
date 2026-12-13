@@ -41,7 +41,8 @@ function expectSpeedRoom(shot: PlannedShot, short: number, long: number) {
   for (let delta = -short; delta <= long; delta += 0.5) {
     const trace = traceShot(g, shot.type!, shot.travel + delta, obstacles, { sidespin: shot.sidespin });
     expect(trace.outcome).toBe('ok');
-    expect(strokeForRoute(g, shot.type!, shot.sidespin, trace.powerTravel, INTERMEDIATE.hitMax)).not.toBeNull();
+    const stroke = strokeForRoute(g, shot.type!, shot.sidespin, trace.powerTravel, INTERMEDIATE.hitMax, obstacles);
+    expect(stroke).not.toBeNull();
     expect(zoneValue(trace.end, zone, INTERMEDIATE)).toBeGreaterThanOrEqual(bar);
   }
 }
@@ -162,7 +163,6 @@ describe('golden: leave space for the stroke', () => {
 describe('golden: plan beyond the next pot', () => {
   it.each([
     cut('6 to a middle-table 7 and left-end 8', 'BR', 12, [76, 13], [42, 21], [14, 36], [23, 19]),
-    cut('6 to a 7 with the 8 near the right rail', 'TL', 14, [23, 36], [61, 21], [83, 32], [32, 18]),
     cut('5 to a 6 and 7 across the table', 'BL', -19, [24, 14], [62, 16], [83, 32], [56, 38], [49, 23]),
     cut('5 to a 6 with a corner 7', 'BL', -12, [26, 16], [64, 27], [82, 12], [52, 10], [28, 36]),
   ])('$name', example => {
@@ -172,6 +172,19 @@ describe('golden: plan beyond the next pot', () => {
     expect(second.cutDeg).toBeLessThan(25);
     expect(second.travel).toBeLessThan(25);
     expect(third.cutDeg).toBeLessThan(30);
+  });
+
+  it('keeps the approach to the 8 short and leaves room to reach the 9', () => {
+    const example = cut('8 near the right rail', 'TL', 14, [23, 36], [61, 21], [83, 32], [32, 18]);
+    const [, seven, eight, nine] = play(example);
+    expect(seven.cutDeg).toBeLessThan(25);
+    expect(seven.travel).toBeLessThan(25);
+    // A little more cut on a close 8 gives a full diamond of room for the 9.
+    expect(dist(eight.cuePos, eight.ball.pos)).toBeLessThan(25);
+    expect(eight.cutDeg).toBeLessThan(35);
+    expect(eight.potProb).toBeGreaterThan(0.95);
+    expectSpeedRoom(eight, 7, 7);
+    expect(nine.cutDeg).toBeLessThan(15);
   });
 
   it('leaves room for speed error on the way to the 7 near the top rail', () => {
@@ -233,14 +246,14 @@ describe('golden: recover from an imperfect leave', () => {
     expect(nine.cutDeg).toBeLessThan(10);
   });
 
-  it('gets close to the 7 from above the pot line on the 6', () => {
+  it('keeps a full diamond of room from above the pot line on the 6', () => {
     const example = rack('6 from above the pot line', [73, 31], [45, 28], [23, 16], [69, 28], [79, 40]);
-    const [six, seven] = play(example);
-    // Most of the five-inch margin is on the short side of the landing.
-    expectSpeedRoom(six, 3.5, 1.5);
-    expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(12.5);
-    expect(seven.cutDeg).toBeLessThan(30);
-    expect(seven.potProb).toBeGreaterThan(0.95);
+    const [six, seven, eight] = play(example);
+    expectSpeedRoom(six, 7, 7);
+    expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(27);
+    expect(seven.cutDeg).toBeLessThan(35);
+    expect(seven.potProb).toBeGreaterThan(0.85);
+    expect(eight.cutDeg).toBeLessThan(10);
   });
 });
 

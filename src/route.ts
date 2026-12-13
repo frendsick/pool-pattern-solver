@@ -30,7 +30,7 @@ import {
   strokeForRoute,
   isStraight,
   shotGeometry,
-  hitDistance,
+  shotPower,
   tracePath,
   traceShot,
   CaromCurve,
@@ -187,10 +187,15 @@ function scoreSamples(
   samples: ExitStep[],
   zc: ZoneContext,
   skill: SkillProfile,
+  lenient: boolean,
 ): PathSample[] {
   const ghost = zoneGhost(zc);
   return samples.map((st, i) => {
-    const v = st.blocked ? 0 : zoneValue(st.point, zc, skill);
+    const inBand = !st.blocked && railExcluded(st.point, norm(sub(ghost, st.point)), LANDING_RAIL_INSET);
+    // A blocked delivery, excluded rail or sub-floor peak breaks the
+    // interval without a full onward search from that position.
+    const v = st.blocked || (!lenient && inBand) || st.ease < ZONE_FLOOR
+      ? 0 : zoneValue(st.point, zc, skill, 'discount', false, ZONE_FLOOR / st.ease);
     return {
       // A harder hit can take a shorter route. Only increasing travel
       // can define a positive width for the distance-error samples.
@@ -198,7 +203,7 @@ function scoreSamples(
       s: st.travel, p: st.point, rails: st.rails, dirAt: st.dirAt,
       v,
       eff: v * st.ease,
-      inBand: !st.blocked && railExcluded(st.point, norm(sub(ghost, st.point)), LANDING_RAIL_INSET),
+      inBand,
     };
   });
 }
@@ -335,7 +340,7 @@ function localWindowWidth(
 }
 
 function widthControlFactor(
-  width: number,
+  width: () => number,
   travel: number,
   sidespin: Sidespin,
   rails: number,
@@ -348,7 +353,7 @@ function widthControlFactor(
   if (!railSigma) return 1;
   const lateralSigma = travel * Math.sin(rails * railSigma);
   const required = WINDOW_WIDTH_SIGMAS * Math.max(1, lateralSigma);
-  return Math.min(1, Math.sqrt(width / required));
+  return Math.min(1, Math.sqrt(width() / required));
 }
 
 function redundantLongFollowFactor(
@@ -567,9 +572,12 @@ export function evaluateRoute(
   const prior = fromHand ? soft : Math.max(soft, pot);
   // The bounded tip samples assume clean delivery. Keep the chance of
   // failing to deliver the action or power, and independent table variation.
+  // A restricted stop can require more power than an open stop at the
+  // same distance. Its landing alone cannot tell us which hit was used.
+  const power = shotPower(g, route.type, route.stroke.height);
   const delivery = routeReliability(route.type, g.dCueGhost, skill) *
     sidespinReliability(route.sidespin, g.dCueGhost, skill) *
-    powerFactor(hitDistance(g, route.type, route.powerTravel), skill);
+    powerFactor(power.hitDistance(route.powerTravel), skill);
   const value = joint * delivery * route.windowFactor;
   return { pot, position: pot ? value / pot : 0, factor: prior ? value / prior : 0 };
 }
@@ -654,8 +662,8 @@ export function routeCandidates(
     samples: PathSample[];
   }
   const sampled: Sampled[] = [];
-  const stop = isStraight(g) && strokeForRoute(g, 'stop', 0, 0, skill.hitMax);
-  const stopEase = stop ? routeEase(g, 'stop', 0, 0, 0, null, skill) : 0;
+  const stop = isStraight(g) && strokeForRoute(g, 'stop', 0, 0, skill.hitMax, obstacles);
+  const stopEase = stop ? routeEase(g, 'stop', 0, 0, 0, null, skill, 0, obstacles) : 0;
   const stopEff = (t: ZoneTarget): number => zoneValue(g.ghost, t.zc, skill) * stopEase;
   // Spin can improve the peak without improving the landing spread.
   // Keep the natural candidates eligible for full evaluation in that case.
@@ -669,7 +677,7 @@ export function routeCandidates(
       }
     }
     for (const { type, sidespin, steps } of paths) {
-      const samples = scoreSamples(steps, t.zc, skill);
+      const samples = scoreSamples(steps, t.zc, skill, lenient);
       const bar = intervalBar(samples, !lenient);
       if (sidespin === 0) naturalBar = Math.max(naturalBar, bar);
       else spinBar = Math.max(spinBar, bar);
@@ -724,11 +732,11 @@ export function routeCandidates(
         if (!pot) continue;
         const { g: contact, trace: tr } = pot;
         if (tr.outcome !== 'ok' || (sidespin !== 0 && tr.rails === 0)) continue;
-        const stroke = strokeForRoute(contact, type, sidespin, tr.powerTravel, skill.hitMax);
+        const stroke = strokeForRoute(contact, type, sidespin, tr.powerTravel, skill.hitMax, obstacles);
         if (!stroke) continue;
         const rails = tr.rails;
         const baseEase = routeEase(contact, type, sidespin, sTarget, rails,
-          tr.firstRail, skill, tr.powerTravel);
+          tr.firstRail, skill, tr.powerTravel, obstacles);
         if (baseEase <= 0.02) continue;
         const v = zoneValue(tr.end, zc, skill);
         const eff = v * baseEase;
@@ -738,7 +746,7 @@ export function routeCandidates(
         const stayFactor = Math.min(1, ivLen / (3 * sigS));
         const rawWidthBar = Math.min(1, bar / baseEase);
         const windowFactor = widthControlFactor(
-          localWindowWidth(tr.end, tr.dirAt, zc, skill, rawWidthBar),
+          () => localWindowWidth(tr.end, tr.dirAt, zc, skill, rawWidthBar),
           sTarget, sidespin, rails, skill,
         );
         const simpleFactor = redundantLongFollowFactor(

@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { evaluateStroke } from '../src/execution';
+import { shotGeometry } from '../src/shots';
 import { vec, distPointSegment, Vec } from '../src/geometry';
 import { Ball, Layout, BALL_R } from '../src/table';
 import { INTERMEDIATE } from '../src/skill';
@@ -40,12 +42,21 @@ describe('blocked cue-ball routes lose to open lanes (seed 1147167)', () => {
     const pattern = solve(layout, INTERMEDIATE);
     expect(pattern).not.toBeNull();
 
-    // The old one-rail follow grazed the 9. A route to the same pocket
-    // with an open path is fine. Check the actual clearance on every leg.
-    for (const shot of pattern!.shots) {
-      const later = layout.balls.filter((b) => b.num > shot.ball.num);
+    // The original opening grazed the 9. Keep the wide lane on the 6.
+    const [opening, ...rest] = pattern!.shots;
+    expect(opening.path).not.toBeNull();
+    expect(minNonTargetGap(opening.path, layout.balls.slice(1))).toBeGreaterThan(BALL_R);
+
+    // From close to the 7 a smaller gap can still clear the 9 reliably.
+    // Check the actual strokes as well as the intended line.
+    for (const shot of rest) {
+      const later = layout.balls.filter(b => b.num > shot.ball.num);
       expect(shot.path).not.toBeNull();
-      expect(minNonTargetGap(shot.path, later)).toBeGreaterThan(BALL_R);
+      expect(minNonTargetGap(shot.path, later)).toBeGreaterThan(BALL_R / 2);
+      const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket, shot.ghost)!;
+      const { pot, safe } = evaluateStroke(g, shot.type!, shot.sidespin, shot.stroke,
+        later.map(b => b.pos), INTERMEDIATE, false);
+      expect(safe / pot).toBeGreaterThan(0.95);
     }
 
     // Safety came nearly free: the open pattern is barely below the blocked

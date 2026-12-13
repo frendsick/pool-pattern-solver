@@ -11,7 +11,7 @@ import { solveFromCue } from '../src/solver';
 import { contactAt, launchSpin, rollingEnergy, strokeForContact } from '../src/stroke';
 import { BALL_R, pocketById } from '../src/table';
 import { potGeometry, throwAngle, tracePot } from '../src/throw';
-import { zoneBar, zoneValue } from '../src/zone';
+import { zoneBar, zoneContext, zoneValue } from '../src/zone';
 
 const pocket = pocketById('TS');
 const ball = vec(50, 25);
@@ -146,4 +146,14 @@ it('rejects a finish that only drops after an execution error', () => {
   const impact = contactAt(stroke, g.dCueGhost)!;
   const rollout = rollingEnergy(impact.speed) * SLIDING_DISTANCE_SHARE * Math.cos(g.cut) ** 2;
   expect(tracePathAtPower(nine, g.aim, rollout, []).outcome).toBe('scratch');
+});
+
+it('excludes a blocked tip from the resolved window even when a rolling pot fits', () => {
+  const cue = vec(50, 14), nine = vec(50, 11.6);
+  const zone = zoneContext(ball, pocket, [nine]);
+  expect(zoneValue(cue, zone, INTERMEDIATE)).toBeGreaterThan(0);
+  zone.potStroke = { type: 'stop', sidespin: 0, hit: 100 };
+  expect(zoneValue(cue, zone, INTERMEDIATE)).toBe(0);
+  zone.potStroke = { type: 'follow', sidespin: 0, hit: 100 };
+  expect(zoneValue(cue, zone, INTERMEDIATE)).toBeGreaterThan(0);
 });

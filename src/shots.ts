@@ -14,6 +14,7 @@ import {
   rayCircleHit,
   segmentClearsCircle,
 } from './geometry';
+import { aimStroke, cueClearance, USUAL_ELEVATION } from './clearance';
 import { scratches } from './pocket';
 import { decaySpin, rebound } from './cushion';
 import { minimumContactHit, rollingEnergy, rollingSpeed, SLIDE_ROLL_RATIO, spinApproach, strokeForContact } from './stroke';
@@ -298,12 +299,13 @@ export function minCueTravel(g: ShotGeometry, type: ShotType): number {
 }
 
 /** Free-cloth travel at the softest achievable pot without sidespin. */
-export function minStrokeTravel(g: ShotGeometry, type: ShotType): number {
-  return cueDistanceShare(g, type) * minimumStrokeHit(g, type);
+export function minStrokeTravel(g: ShotGeometry, type: ShotType, minHeight?: number): number {
+  if (type === 'stop') return 0;
+  return cueDistanceShare(g, type) * minimumStrokeHit(g, type, 0, minHeight);
 }
 
-export function minimumStrokeHit(g: ShotGeometry, type: ShotType, sidespin: Sidespin = 0): number {
-  return Math.max(minimumHit(g), minimumContactHit(g.dCueGhost, contactRoll(type), sidespin));
+export function minimumStrokeHit(g: ShotGeometry, type: ShotType, sidespin: Sidespin = 0, minHeight?: number): number {
+  return Math.max(minimumHit(g), minimumContactHit(g.dCueGhost, contactRoll(type), sidespin, minHeight));
 }
 
 export function pocketPace(g: ShotGeometry): number {
@@ -311,19 +313,19 @@ export function pocketPace(g: ShotGeometry): number {
   return Math.max(g.dBallPocket * POCKET_PACE, g.dBallPocket + g.pocket.shelf / approach);
 }
 
-function minimumHit(g: ShotGeometry): number {
+export function minimumHit(g: ShotGeometry): number {
   return pocketPace(g) / (SLIDING_DISTANCE_SHARE * Math.cos(g.cut) ** 2);
 }
 
 /** Convert cushion-adjusted cue travel to impact energy and object-ball roll-out. */
-export function shotPower(g: ShotGeometry, type: ShotType) {
+export function shotPower(g: ShotGeometry, type: ShotType, minHeight?: number) {
   // A stop can carry more energy without changing its landing.
-  const minimum = type === 'stop' ? minimumStrokeHit(g, type) : minimumHit(g);
+  const minimum = type === 'stop' ? minimumStrokeHit(g, type, 0, minHeight) : minimumHit(g);
   const share = cueDistanceShare(g, type);
   const cos2 = Math.cos(g.cut) ** 2;
   return {
     share,
-    minTravel: share * minimum,
+    minTravel: share ? share * minimum : 0,
     hitDistance: (travel: number) => type === 'stop' ? minimum
       : Math.max(minimum, travel / Math.max(share, 1e-12)),
     objectRollout: (hit: number) => hit * SLIDING_DISTANCE_SHARE * cos2,
@@ -333,12 +335,20 @@ export function shotPower(g: ShotGeometry, type: ShotType) {
 /** Verify the exact cushion-adjusted hit before a Route enters the Pattern. */
 export function strokeForRoute(
   g: ShotGeometry, type: ShotType, sidespin: Sidespin, powerTravel: number, hitMax: number,
+  obstacles: Vec[] = [],
 ) {
   if ((type === 'stop' && !isStraight(g)) || (type === 'stun' && isStraight(g))) return null;
-  const power = shotPower(g, type);
+  const minHeight = type === 'stop' ? cueClearance(g, obstacles)?.minHeight : undefined;
+  const power = shotPower(g, type, minHeight);
   if (!Number.isFinite(powerTravel) || powerTravel + 1e-9 < power.minTravel) return null;
   const hit = power.hitDistance(powerTravel);
-  return strokeForContact(g.dCueGhost, hit, contactRoll(type), sidespin, hitMax);
+  const stroke = strokeForContact(g.dCueGhost, hit, contactRoll(type), sidespin, hitMax);
+  if (!stroke) return null;
+  const delivery = aimStroke(stroke, g, obstacles, sidespin, hitMax);
+  if (!delivery) return null;
+  if (delivery.elevation > USUAL_ELEVATION) stroke.elevation = delivery.elevation;
+  if (sidespin) stroke.aimAdjustment = delivery.adjustment;
+  return stroke;
 }
 
 /** Impact energy in equivalent rolling inches. cueTravel includes cushion losses. */
