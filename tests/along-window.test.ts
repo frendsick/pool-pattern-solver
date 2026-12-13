@@ -56,9 +56,10 @@ describe('along-the-window follow (image #30, round 19)', () => {
     expect(Math.min(a, Math.PI - a)).toBeLessThan((15 * Math.PI) / 180);
     // Exact rail power and straight-only stops narrow the onward window.
     expect(s1.zoneLen!).toBeGreaterThan(6);
-    // The corrected mouth keeps this route available, but its tail now
-    // scores below the bottom-right Pattern chosen by the free placement search.
-    expect(pattern.score).toBeGreaterThan(0.17);
+    // Check the leave itself. The rest of the rack also prices the
+    // rebounds on the 7 and 8, which tell us little about this approach.
+    expect(pattern.shots[1].pocket.id).toBe('BL');
+    expect(pattern.shots[1].cutDeg).toBeLessThan(15);
   });
 
   it('the landing leaves a small working angle on the 6, not dead straight', () => {

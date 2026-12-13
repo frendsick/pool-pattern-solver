@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { vec, add, scale, norm, sub, rotate, dist } from '../src/geometry';
-import { Layout, MIN_X, MAX_X, MIN_Y, MAX_Y, pocketById } from '../src/table';
+import { BALL_R, Layout, pocketById } from '../src/table';
 import { INTERMEDIATE } from '../src/skill';
 import { routeCandidates, zoneTargets } from '../src/route';
 import { solve } from '../src/solver';
-import { shotGeometry, traceShot } from '../src/shots';
+import { shotGeometry, traceShot, traceShotAtPower } from '../src/shots';
 import { surfacesForLayout } from '../src/value';
 
 const layout: Layout = {
@@ -34,16 +34,6 @@ function firstShotTargets(balls = layout.balls) {
   return zoneTargets(balls, 1, surfaces, INTERMEDIATE);
 }
 
-function railPoints(path: { x: number; y: number }[]) {
-  return path.filter(
-    (p) =>
-      p.x <= MIN_X + 0.01 ||
-      p.x >= MAX_X - 0.01 ||
-      p.y <= MIN_Y + 0.01 ||
-      p.y >= MAX_Y - 0.01,
-  );
-}
-
 describe('handball long follow fallback (seed 791175205)', () => {
   it('route discovery sees the curved 5 -> BL follow into the lower 6 window', () => {
     const { g } = handGeometry('BL', -30);
@@ -66,26 +56,37 @@ describe('handball long follow fallback (seed 791175205)', () => {
     )).toBe(true);
   });
 
-  it('with the 9 removed as a blocker, the top-side follow line near its old spot is available', () => {
-    const ballsNoNine = layout.balls.filter((b) => b.num !== 9);
-    const oldNine = layout.balls[4].pos;
+  it('scratches at the bottom side on the former four-rail follow', () => {
     const { g } = handGeometry('TS', -30);
-    const obstacles = ballsNoNine.slice(1).map((b) => b.pos);
-    const candidates = routeCandidates(
-      g,
-      obstacles,
-      firstShotTargets(ballsNoNine),
-      INTERMEDIATE,
-      true,
-    );
+    const obstacles = layout.balls.slice(1, -1).map((b) => b.pos);
+    // The mirror model required 264.26 equivalent rolling inches for a
+    // 172.4-inch path through the 9's spot. Replay that hit with cushion friction.
+    const tr = traceShotAtPower(g, 'follow', 264.26, obstacles, { sidespin: -0.5 });
+    const side = pocketById('BS');
+    expect(tr.outcome).toBe('scratch');
+    expect(tr.rails).toBe(2);
+    expect(dist(tr.end, side.captureCenter)).toBeLessThan(side.captureRadius);
+  });
 
-    const nearOldNine = candidates.some((c) => {
-      if (c.type !== 'follow' || c.rails < 1 || c.travel < 130) return false;
-      const tr = traceShot(g, c.type, c.travel, obstacles, { maxRails: 4, sidespin: c.sidespin });
-      if (tr.outcome !== 'ok') return false;
-      return railPoints(tr.points).some((p) => dist(p, oldNine) < 12);
-    });
-    expect(nearOldNine).toBe(true);
+  it('removing the 9 opens a top-side follow across the table to the 6', () => {
+    const ballsNoNine = layout.balls.filter((b) => b.num !== 9);
+    const nine = layout.balls[4].pos;
+    const { g } = handGeometry('TS', 4);
+    const obstacles = ballsNoNine.slice(1).map((b) => b.pos);
+    const candidates = routeCandidates(g, obstacles, firstShotTargets(ballsNoNine), INTERMEDIATE, true);
+    const route = candidates.find((c) =>
+      c.type === 'follow' && c.rails === 1 && c.landing.x < 25 && c.nextPocket.id === 'BL',
+    )!;
+    expect(route).toBeDefined();
+    const options = { sidespin: route.sidespin };
+    const open = traceShot(g, 'follow', route.travel, obstacles, options);
+    expect(open.outcome).toBe('ok');
+    expect(dist(open.end, route.landing)).toBeLessThan(0.001);
+
+    const blocked = traceShotAtPower(g, 'follow', open.powerTravel, [...obstacles, nine], options);
+    expect(blocked.outcome).toBe('ball');
+    expect(blocked.rails).toBe(1);
+    expect(dist(blocked.end, nine)).toBeCloseTo(2 * BALL_R);
   });
 
   it('gets across the table with room to play the 6 and 7', () => {

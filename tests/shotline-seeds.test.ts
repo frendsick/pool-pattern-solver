@@ -75,7 +75,9 @@ describe('shotline-aligned seeds (image #31)', () => {
       return Math.min(a, Math.PI - a) < (20 * Math.PI) / 180;
     });
     expect(folds.length).toBeGreaterThan(0);
-    // priced as a serious candidate, not a leftover (was unseeded before)
-    expect(Math.max(...folds.map((n) => n.done[0].eNext ?? 0))).toBeGreaterThan(0.7);
+    // The fold must compete with the best available leave on this layout.
+    const best = Math.max(...children.map(n => n.done[0].eNext ?? 0));
+    const fold = Math.max(...folds.map(n => n.done[0].eNext ?? 0));
+    expect(fold).toBeGreaterThan(0.95 * best);
   });
 });

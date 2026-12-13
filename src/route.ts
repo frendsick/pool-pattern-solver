@@ -10,12 +10,11 @@ import {
   scale,
   norm,
   rotate,
-  dist,
   distPointSegment,
   angleBetween,
 } from './geometry';
-import { maximumContactHit, type Stroke } from './stroke';
-import { Ball, Pocket, POCKETS, BALL_R, MIN_X, MAX_X, MIN_Y, MAX_Y } from './table';
+import type { Stroke } from './stroke';
+import { Ball, Pocket, POCKETS, BALL_R } from './table';
 import {
   ShotGeometry,
   MOVING_SHOTS,
@@ -23,11 +22,9 @@ import {
   Sidespin,
   SIDESPINS,
   MODERATE_SIDESPIN,
-  contactRoll,
   departureDir,
   minCueTravel,
   minStrokeTravel,
-  shotPower,
   strokeForRoute,
   isStraight,
   shotGeometry,
@@ -35,7 +32,6 @@ import {
   traceShot,
   objectTravel,
   CaromCurve,
-  caromCurve,
   caromLocus,
 } from './shots';
 import {
@@ -45,9 +41,9 @@ import {
   directionSigma,
   perturbSamples,
   potProbability,
-  exitEase,
   routeEase,
   walkExit,
+  exitLine,
 } from './skill';
 import {
   ZoneContext,
@@ -67,7 +63,7 @@ export const MAX_ROUTE = 220;
 export const WALK_STEP = 2.0;
 /** Screening ranks layouts. Returned puzzles always use the full search. */
 export type { SearchMode } from './zone';
-const SCREEN_WALK_STEP = 6;
+const SCREEN_WALK_STEP = 5;
 const ZONE_VMIN = 0.15;
 const SIMPLE_ROUTE_MAX_TRAVEL = 30;
 // A long multi-rail path running along a narrow lobe still needs lateral
@@ -166,6 +162,7 @@ export interface RouteLanding {
 }
 
 interface PathSample {
+  breakBefore: boolean;
   s: number;
   p: Vec;
   rails: number;
@@ -184,11 +181,6 @@ interface PathSample {
   inBand: boolean;
 }
 
-/** Pocket-independent geometry and ease. Blocked samples split usable runs. */
-interface RouteSample extends ExitStep {
-  blocked?: boolean;
-}
-
 interface Interval {
   s0: number;
   s1: number;
@@ -197,116 +189,18 @@ interface Interval {
   entryDir: Vec;
 }
 
-function pathEndDir(points: Vec[], fallback: Vec): Vec {
-  for (let i = points.length - 2; i >= 0; i--) {
-    const seg = sub(points[i + 1], points[i]);
-    if (Math.hypot(seg.x, seg.y) > 1e-9) return norm(seg);
-  }
-  return fallback;
-}
-
-function onRail(p: Vec): boolean {
-  return (
-    p.x <= MIN_X + 1e-6 ||
-    p.x >= MAX_X - 1e-6 ||
-    p.y <= MIN_Y + 1e-6 ||
-    p.y >= MAX_Y - 1e-6
-  );
-}
-
-function firstRailDist(points: Vec[], rails: number): number | null {
-  if (rails <= 0) return null;
-  let travelled = 0;
-  for (let i = 0; i + 1 < points.length; i++) {
-    const segLen = dist(points[i], points[i + 1]);
-    travelled += segLen;
-    if (onRail(points[i + 1])) return travelled;
-  }
-  return null;
-}
-
-function exactCurveSamples(
-  g: ShotGeometry,
-  type: ShotType,
-  sidespin: Sidespin,
-  dir: Vec,
-  obstacles: Vec[],
-  skill: SkillProfile,
-): RouteSample[] {
-  const out: RouteSample[] = [];
-  const power = shotPower(g, type);
-  const maxHit = maximumContactHit(g.dCueGhost, contactRoll(type), sidespin, skill.hitMax);
-  const price = exitEase(g, type, sidespin, skill);
-  for (let travel = WALK_STEP; travel <= MAX_ROUTE; travel += WALK_STEP) {
-    // Cushions only increase the hit required to cover this distance.
-    // Once even free cloth exceeds the profile limit, no spin can reach farther.
-    if (power.hitDistance(travel) > maxHit + 1e-9) break;
-    const tr = traceShot(g, type, travel, obstacles, { maxRails: 4, sidespin });
-    const noRebound = sidespin !== 0 && tr.rails === 0;
-    // Skip the shared approach, but retain gaps between usable rail samples.
-    if (noRebound && out.length === 0) continue;
-    const dirAt = pathEndDir(tr.points, dir);
-    if (tr.outcome !== 'ok' || noRebound) {
-      out.push({
-        travel,
-        point: tr.end,
-        rails: tr.rails,
-        dirAt,
-        ease: 0,
-        blocked: true,
-      });
-      continue;
-    }
-    const railDist = firstRailDist(tr.points, tr.rails);
-    const ease = price(tr.rails, tr.powerTravel, railDist);
-    out.push({
-      travel,
-      point: tr.end,
-      rails: tr.rails,
-      dirAt,
-      ease,
-    });
-  }
-  return out;
-}
-
-function samplePath(
-  g: ShotGeometry,
-  type: ShotType,
-  sidespin: Sidespin,
-  obstacles: Vec[],
-  skill: SkillProfile,
-  exactCurves = false,
-  mode: SearchMode = 'full',
-): RouteSample[] | null {
-  const locus = caromLocus(g, type);
-  if (!locus) return null;
-  const dir = departureDir(g, type);
-  if (!dir) return null;
-  const tr = tracePath(g.ghost, locus.dir, MAX_ROUTE * locus.eta, obstacles, {
-    maxRails: 3,
-    sidespin,
-  });
-  if (mode === 'full' && (exactCurves || tr.rails > 0 || tr.outcome !== 'ok') && caromCurve(g, type, MAX_ROUTE)) {
-    return exactCurveSamples(g, type, sidespin, dir, obstacles, skill);
-  }
-  const firstSeg =
-    tr.points.length > 2 ? dist(tr.points[0], tr.points[1]) : null;
-  return Array.from(walkExit(
-    tr.points, locus.eta, firstSeg, g, type, sidespin, skill,
-    mode !== 'full' ? SCREEN_WALK_STEP : WALK_STEP, true,
-  ));
-}
-
 function scoreSamples(
-  samples: RouteSample[],
+  samples: ExitStep[],
   zc: ZoneContext,
   skill: SkillProfile,
 ): PathSample[] {
   const ghost = zoneGhost(zc);
-  return samples.map((st) => {
+  return samples.map((st, i) => {
     const v = st.blocked ? 0 : zoneValue(st.point, zc, skill);
     return {
+      // A harder hit can take a shorter route. Only increasing travel
+      // can define a positive width for the distance-error samples.
+      breakBefore: i > 0 && st.travel <= samples[i - 1].travel,
       s: st.travel, p: st.point, rails: st.rails, dirAt: st.dirAt,
       v,
       eff: v * st.ease,
@@ -337,6 +231,7 @@ function findIntervals(
     cur = [];
   };
   for (const q of samples) {
+    if (q.breakBefore) flush();
     if (q.eff >= effMin && !(excludeRailBand && q.inBand)) cur.push(q);
     else flush();
   }
@@ -367,6 +262,7 @@ function intervalBar(samples: PathSample[], excludeRailBand: boolean): number {
   let previous = 0;
   let bar = ZONE_FLOOR;
   for (const q of samples) {
+    if (q.breakBefore) previous = 0;
     const current = excludeRailBand && q.inBand ? 0 : q.eff;
     bar = Math.max(bar, ZONE_RELATIVE * Math.min(previous, current));
     previous = current;
@@ -737,18 +633,24 @@ export function routeCandidates(
   lenient: boolean,
   mode: SearchMode = 'full',
 ): RouteLanding[] {
+  if (!targets.length) return [];
   const out: RouteLanding[] = [];
   // A route's geometry is shared by every pocket. Keep scoring in target order
   // because each zone memoizes onward control from its first sampled position.
-  const paths = new Map<string, RouteSample[] | null>();
-  const samplesForTarget = (type: ShotType, sidespin: Sidespin, zc: ZoneContext) => {
-    const key = `${type}:${sidespin}`;
-    if (!paths.has(key)) {
-      paths.set(key, samplePath(g, type, sidespin, obstacles, skill, lenient, mode));
+  const paths: { type: ShotType; sidespin: Sidespin; dir: Vec; steps: ExitStep[] }[] = [];
+  const step = mode === 'full' ? WALK_STEP : SCREEN_WALK_STEP;
+  for (const type of MOVING_SHOTS) {
+    if (mode !== 'full' && type === 'runThrough') continue;
+    const locus = caromLocus(g, type);
+    if (!locus) continue;
+    const line = exitLine(g, locus, obstacles, MAX_ROUTE);
+    for (const sidespin of SIDESPINS) {
+      if (mode === 'screen' && sidespin !== 0) continue;
+      if (mode === 'screenSpin' && sidespin !== 0 && Math.abs(sidespin) !== MODERATE_SIDESPIN) continue;
+      const steps = Array.from(walkExit(g, type, sidespin, obstacles, skill, step, MAX_ROUTE, locus, line));
+      paths.push({ type, sidespin, dir: locus.rollingDir, steps });
     }
-    const path = paths.get(key);
-    return path ? scoreSamples(path, zc, skill) : null;
-  };
+  }
 
   interface Sampled {
     t: ZoneTarget;
@@ -772,20 +674,12 @@ export function routeCandidates(
         naturalBar = Math.max(naturalBar, ZONE_RELATIVE * stopEff(t));
       }
     }
-    for (const type of MOVING_SHOTS) {
-      if (mode !== 'full' && type === 'runThrough') continue;
-      const dir = departureDir(g, type);
-      if (!dir) continue;
-      for (const sidespin of SIDESPINS) {
-        if (mode === 'screen' && sidespin !== 0) continue;
-        if (mode === 'screenSpin' && sidespin !== 0 && Math.abs(sidespin) !== MODERATE_SIDESPIN) continue;
-        const samples = samplesForTarget(type, sidespin, t.zc);
-        if (!samples) continue;
-        const bar = intervalBar(samples, !lenient);
-        if (sidespin === 0) naturalBar = Math.max(naturalBar, bar);
-        else spinBar = Math.max(spinBar, bar);
-        sampled.push({ t, type, sidespin, dir, samples });
-      }
+    for (const { type, sidespin, dir, steps } of paths) {
+      const samples = scoreSamples(steps, t.zc, skill);
+      const bar = intervalBar(samples, !lenient);
+      if (sidespin === 0) naturalBar = Math.max(naturalBar, bar);
+      else spinBar = Math.max(spinBar, bar);
+      sampled.push({ t, type, sidespin, dir, samples });
     }
   }
   spinBar = Math.max(naturalBar, spinBar);
@@ -838,7 +732,7 @@ export function routeCandidates(
         if (!stroke) continue;
         const rails = tr.rails;
         const baseEase = routeEase(g, type, sidespin, sTarget, rails,
-          firstRailDist(tr.points, rails), skill, tr.powerTravel);
+          tr.firstRail, skill, tr.powerTravel);
         if (baseEase <= 0.02) continue;
         const v = zoneValue(tr.end, zc, skill);
         const eff = v * baseEase;
@@ -848,7 +742,7 @@ export function routeCandidates(
         const stayFactor = Math.min(1, ivLen / (3 * sigS));
         const rawWidthBar = Math.min(1, bar / baseEase);
         const widthFactor = widthControlFactor(
-          localWindowWidth(tr.end, pathEndDir(tr.points, dir), zc, skill, rawWidthBar),
+          localWindowWidth(tr.end, tr.dirAt, zc, skill, rawWidthBar),
           sTarget,
           type,
           sidespin,

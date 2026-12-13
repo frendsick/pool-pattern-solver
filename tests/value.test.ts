@@ -4,6 +4,7 @@ import { MIN_X, MAX_X, MIN_Y, MAX_Y, POCKETS } from '../src/table';
 import { INTERMEDIATE } from '../src/skill';
 import { zoneContext, zoneValue } from '../src/zone';
 import { buildSurfaces, gateFor } from '../src/value';
+import { rollingEnergy } from '../src/stroke';
 import { solve } from '../src/solver';
 
 // A spread-out 3-ball layout: 7 bottom-left, 8 mid-table, 9 up top.
@@ -97,8 +98,10 @@ describe('full 9-ball rack', () => {
     const pattern = solve({ seed: 15, balls: rack }, INTERMEDIATE);
     expect(pattern).not.toBeNull();
     expect(pattern!.shots.length).toBe(9);
-    // Rail energy and pot speed compound over the full rack.
     expect(pattern!.score).toBeGreaterThan(0.04);
+    for (const shot of pattern!.shots) {
+      expect(rollingEnergy(shot.stroke.speed)).toBeLessThan(INTERMEDIATE.hitMax);
+    }
     expect(pattern!.shots.map((s) => s.ball.num)).toEqual(
       [1, 2, 3, 4, 5, 6, 7, 8, 9],
     );

@@ -59,7 +59,7 @@ describe('simpler routes over long multi-rail follow', () => {
     expect(s8.ball.num).toBe(8);
     expect(s8.rails).toBe(0);
     expect(s8.travel).toBeLessThan(30);
-    expect(pattern!.score).toBeGreaterThan(0.2);
+    expect(s8.eNext).toBeGreaterThan(0.8);
   });
 
   it('does not prefer rail follow when the 8 is already in the 9 window', () => {
@@ -80,12 +80,15 @@ describe('simpler routes over long multi-rail follow', () => {
     expect(s7.ball.num).toBe(7);
     // A cushion can help on the 7. The 8 already has a direct leave.
     expect(s7.rails).toBeLessThanOrEqual(1);
-    expect(s7.travel).toBeLessThan(50);
+    // The leave on the 8 should give a small cut and a short direct
+    // path into the 9 window, even if the 7 needs a longer rebound.
+    expect(s8.cutDeg).toBeLessThan(20);
 
     expect(s8.ball.num).toBe(8);
     expect(s8.rails).toBe(0);
     expect(s8.travel).toBeLessThan(30);
     expect(dist(s8.landing!, s8.ball.pos)).toBeLessThan(25);
-    expect(pattern!.score).toBeGreaterThan(0.14);
+    expect(s8.zoneLen).toBeGreaterThan(10);
+    expect(pattern!.shots[4].cutDeg).toBeLessThan(15);
   });
 });

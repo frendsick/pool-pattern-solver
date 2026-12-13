@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { vec } from '../src/geometry';
 import {
-  contactRoll, hitDistance, minCueTravel, minStrokeTravel, shotGeometry, strokeForRoute, traceShot,
+  contactRoll, hitDistance, minCueTravel, minStrokeTravel, shotGeometry, strokeForRoute, traceShot, traceShotAtPower,
 } from '../src/shots';
 import {
   contactAt, launchSpin, maximumContactHit, minimumContactHit, rollingEnergy, rollingSpeed, strokeForContact,
@@ -90,13 +90,27 @@ describe('achievable Route strokes', () => {
     if (type === 'lowTouch') expect(launchSpin(stroke.height, 0).roll).toBeLessThan(-5 / 9);
   });
 
-  it('includes the hit needed to recover energy lost on the rail', () => {
+  it('rejects a one-rail leave above the launch ceiling', () => {
     const trace = traceShot(g, 'follow', 105, [], { sidespin: 0.5 });
+    expect(trace.outcome).toBe('ok');
+    expect(trace.rails).toBe(1);
+    const limit = maximumContactHit(g.dCueGhost, 1, 0.5, 2000);
+    expect(hitDistance(g, 'follow', 105)).toBeLessThan(limit);
+    expect(hitDistance(g, 'follow', trace.powerTravel)).toBeGreaterThan(limit);
+    expect(strokeForRoute(g, 'follow', 0.5, trace.powerTravel, 2000)).toBeNull();
+  });
+
+  it('includes the hit needed to recover energy lost on the rail', () => {
+    const trace = traceShot(g, 'follow', 75, [], { sidespin: 0.5 });
+    expect(trace.outcome).toBe('ok');
     expect(trace.rails).toBe(1);
     const stroke = strokeForRoute(g, 'follow', 0.5, trace.powerTravel, 2000)!;
     const contact = contactAt(stroke, g.dCueGhost)!;
     expect(rollingEnergy(contact.speed)).toBeCloseTo(hitDistance(g, 'follow', trace.powerTravel), 8);
-    expect(rollingEnergy(contact.speed)).toBeGreaterThan(hitDistance(g, 'follow', 105));
+    expect(rollingEnergy(contact.speed)).toBeGreaterThan(hitDistance(g, 'follow', 75));
+    const replay = traceShotAtPower(g, 'follow', trace.powerTravel, [], { sidespin: 0.5 });
+    expect(replay.travelled).toBeCloseTo(75, 3);
+    expect(replay.end).toEqual(trace.end);
   });
 
   it('distinguishes pot pace from the softest stroke that can retain draw', () => {

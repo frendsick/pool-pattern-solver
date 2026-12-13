@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { vec, norm, dist, sub, scale } from '../src/geometry';
-import { pocketById, Layout, MAX_Y, MIN_Y, TABLE_W } from '../src/table';
-import { SIDESPINS, shotGeometry, minCueTravel, tracePath } from '../src/shots';
+import { vec, norm, dist, sub, scale, type Vec } from '../src/geometry';
+import { pocketById, Layout } from '../src/table';
+import { SIDESPINS, type Sidespin, shotGeometry, minCueTravel, strokeForRoute, tracePath, traceShot } from '../src/shots';
 import {
   directionSigma,
   INTERMEDIATE,
@@ -15,33 +15,55 @@ import { explainShot } from '../src/explain';
 import type { PlannedShot } from '../src/solver';
 
 describe('sidespin cue-ball model', () => {
-  it('compares a one-rail follow with right spin to a playable natural two-rail follow', () => {
-    const cue = vec(53, 20);
-    const layout = { seed: 0, balls: [
-      { num: 8, pos: vec(74, 15) },
-      { num: 9, pos: vec(42, 17) },
-    ] };
+  const cue = vec(53, 20);
+  const eight = vec(74, 15);
+  const g = shotGeometry(cue, eight, pocketById('BR'))!;
+  const from = (distance: number) => sub(g.ghost, scale(g.cueDir, distance));
+  const withNine = (nine: Vec): Layout => ({
+    seed: 0, balls: [{ num: 8, pos: eight }, { num: 9, pos: nine }],
+  });
+
+  // Replay the distances selected before cushion friction changed the rebound.
+  it.each([
+    { start: cue, nine: vec(42, 17), travel: 94.8 },
+    { start: from(10), nine: vec(67, 40), travel: 77.6 },
+  ])('rejects a $travel-inch follow with firm right spin above the launch limit', ({ start, nine, travel }) => {
+    const shot = shotGeometry(start, eight, g.pocket)!;
+    const tr = traceShot(shot, 'follow', travel, [nine], { sidespin: 0.625 });
+    expect(tr).toMatchObject({ outcome: 'ok', rails: 1 });
+    expect(strokeForRoute(shot, 'follow', 0.625, tr.powerTravel, Infinity)).not.toBeNull();
+    expect(strokeForRoute(shot, 'follow', 0.625, tr.powerTravel, INTERMEDIATE.hitMax)).toBeNull();
+    const [first] = solveFromCue(withNine(nine), INTERMEDIATE, 0, start)!.shots;
+    expect(first).toMatchObject({ rails: 0, sidespin: 0 });
+  });
+
+  it('rejects the former long-approach rebound that now hits the 9', () => {
+    const nine = vec(67, 40);
+    const start = from(40);
+    const shot = shotGeometry(start, eight, g.pocket)!;
+    const tr = traceShot(shot, 'follow', 82.4, [nine], { sidespin: 0.25 });
+    expect(tr).toMatchObject({ outcome: 'ball', rails: 1 });
+    const [first] = solveFromCue(withNine(nine), INTERMEDIATE, 0, start)!.shots;
+    expect(first).toMatchObject({ rails: 0, sidespin: 0 });
+  });
+
+  it('chooses right spin over a playable natural follow off the same rail', () => {
+    const layout = withNine(vec(73, 28));
     const natural = solveFromCue(layout, { ...INTERMEDIATE, sidespinReliability: 0 }, 0, cue)!;
     const pattern = solveFromCue(layout, INTERMEDIATE, 0, cue)!;
-    expect(natural.shots[0]).toMatchObject({ type: 'follow', rails: 2, sidespin: 0 });
+    expect(natural.shots[0]).toMatchObject({ type: 'follow', rails: 1, sidespin: 0 });
     expect(pattern.shots[0]).toMatchObject({ type: 'follow', rails: 1 });
     expect(pattern.shots[0].sidespin).toBeGreaterThan(0);
+    expect(pattern.shots[0].pocket).toBe(natural.shots[0].pocket);
     expect(pattern.shots[1].pocket).toBe(natural.shots[1].pocket);
+    expect(natural.shots[1].cutDeg).toBeGreaterThan(25);
     expect(pattern.shots[1].cutDeg).toBeLessThan(10);
     expect(pattern.score).toBeGreaterThan(natural.score);
   });
 
   it('chooses less spin from farther back on the same cut line', () => {
-    const eight = vec(74, 15);
-    const layout = { seed: 0, balls: [
-      { num: 8, pos: eight },
-      { num: 9, pos: vec(67, 40) },
-    ] };
-    const g = shotGeometry(vec(53, 20), eight, pocketById('BR'))!;
-    const play = (distance: number) => {
-      const cue = sub(g.ghost, scale(g.cueDir, distance));
-      return solveFromCue(layout, INTERMEDIATE, 0, cue)!.shots;
-    };
+    const layout = withNine(vec(74, 44));
+    const play = (distance: number) => solveFromCue(layout, INTERMEDIATE, 0, from(distance))!.shots;
     const [near, nearNine] = play(10);
     const [far, farNine] = play(40);
     // Compare the same rebound. A change of pocket or an extra rail
@@ -49,58 +71,51 @@ describe('sidespin cue-ball model', () => {
     expect(near.pocket.id).toBe(g.pocket.id);
     expect(near.pocket.id).toBe(far.pocket.id);
     expect(nearNine.pocket.id).toBe(farNine.pocket.id);
-    expect(near.rails).toBe(1);
-    expect(far.rails).toBe(1);
+    expect(near).toMatchObject({ type: 'follow', rails: 1 });
+    expect(far).toMatchObject({ type: 'follow', rails: 1 });
     expect(far.sidespin).toBeGreaterThanOrEqual(0);
     expect(near.sidespin).toBeGreaterThan(far.sidespin);
     expect(nearNine.cutDeg).toBeLessThan(10);
     expect(farNine.cutDeg).toBeLessThan(25);
   });
 
-  it('values onward position that only a spin-assisted rebound reaches', () => {
-    const value = (reliability: number) => {
-      const zone = zoneContext(vec(74, 15), pocketById('BR'), [vec(42, 17)], [],
-        p => dist(p, vec(33, 41)) < 3 ? 1 : 0);
-      return zoneValue(vec(53, 20), zone, { ...INTERMEDIATE, sidespinReliability: reliability });
+  it('values a spin-assisted leave in onward control only when it is reachable', () => {
+    const value = (nine: Vec, target: Vec, skill = INTERMEDIATE) => {
+      const zone = zoneContext(eight, g.pocket, [nine], [], p => dist(p, target) < 3 ? 1 : 0);
+      return zoneValue(cue, zone, skill);
     };
-    expect(value(0)).toBe(0);
-    expect(value(INTERMEDIATE.sidespinReliability)).toBeGreaterThan(0);
+    expect(value(vec(42, 17), vec(33, 41))).toBe(0);
+    const nine = vec(73, 28);
+    const leave = solveFromCue(withNine(nine), INTERMEDIATE, 0, cue)!.shots[0].landing!;
+    expect(value(nine, leave, { ...INTERMEDIATE, sidespinReliability: 0 })).toBe(0);
+    expect(value(nine, leave)).toBeGreaterThan(0);
   });
 
-  it('keeps mirror rebound without spin and bends left/right spin in opposite directions', () => {
-    const start = vec(90, 25);
-    const dir = norm(vec(1, 1));
+  it('needs less power with running spin and more with reverse spin for the same travel', () => {
+    const start = vec(92, 22);
+    const dir = norm(vec(2, 1));
     const neutral = tracePath(start, dir, 25, []);
     const right = tracePath(start, dir, 25, [], { sidespin: 0.5 });
     const left = tracePath(start, dir, 25, [], { sidespin: -0.5 });
 
-    expect(neutral.rails).toBe(1);
-    expect(right.rails).toBe(1);
-    expect(left.rails).toBe(1);
-    expect(dist(right.end, left.end)).toBeGreaterThan(0.8);
-    expect(dist(neutral.end, right.end)).toBeGreaterThan(0.4);
-    expect(dist(neutral.end, left.end)).toBeGreaterThan(0.4);
+    for (const tr of [left, neutral, right]) expect(tr).toMatchObject({ outcome: 'ok', rails: 1 });
+    expect(left.end.y).toBeGreaterThan(neutral.end.y);
+    expect(right.end.y).toBeLessThan(neutral.end.y);
+    expect(left.powerTravel).toBeLessThan(neutral.powerTravel);
+    expect(right.powerTravel).toBeGreaterThan(neutral.powerTravel);
   });
 
-  it('moves one diamond on a straight long-rail rebound with half-maximum spin', () => {
+  it('loses sidespin before a slow square rebound but retains it at higher speed', () => {
     const start = vec(25, 10);
-    const crossTable = MAX_Y - MIN_Y;
-    const oneDiamond = TABLE_W / 8;
-    const reboundAngle = Math.atan(oneDiamond / crossTable);
-    const travelToTopRail = MAX_Y - start.y;
-    const travelBackToBottomRail = crossTable / Math.cos(reboundAngle);
-
-    const right = tracePath(start, vec(0, 1), travelToTopRail + travelBackToBottomRail, [], {
-      sidespin: 0.5,
-    });
-    const left = tracePath(start, vec(0, 1), travelToTopRail + travelBackToBottomRail, [], {
-      sidespin: -0.5,
-    });
-
-    expect(right.end.y).toBeCloseTo(MIN_Y, 3);
-    expect(left.end.y).toBeCloseTo(MIN_Y, 3);
-    expect(right.end.x).toBeCloseTo(start.x + oneDiamond, 1);
-    expect(left.end.x).toBeCloseTo(start.x - oneDiamond, 1);
+    const offset = (travel: number, sidespin: Sidespin) => {
+      const tr = tracePath(start, vec(0, 1), travel, [], { sidespin });
+      expect(tr).toMatchObject({ outcome: 'ok', rails: 1 });
+      return tr.end.x - start.x;
+    };
+    expect(offset(55, 0.5)).toBeCloseTo(0);
+    const right = offset(80, 0.5);
+    expect(right).toBeGreaterThan(0);
+    expect(offset(80, -0.5)).toBeCloseTo(-right);
   });
 
   it('eases short approaches without easing rebound uncertainty', () => {

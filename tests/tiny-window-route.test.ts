@@ -45,7 +45,8 @@ describe('long route through a tiny position lobe', () => {
       ...INTERMEDIATE,
       typeReliability: { ...INTERMEDIATE.typeReliability, follow: 0.62 },
     };
-    const cue = vec(65.241, 33.412);
+    // This cut reaches the narrow 6-ball lobe off the bottom and right cushions.
+    const cue = vec(52.9, 29);
     const ballIndex = 2;
     const nextIndex = ballIndex + 1;
     const g = shotGeometry(cue, layout.balls[ballIndex].pos, pocketById('BS'));

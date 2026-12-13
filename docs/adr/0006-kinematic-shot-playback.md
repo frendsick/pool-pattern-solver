@@ -31,3 +31,11 @@ Reusing the traced geometry guarantees the video is just the diagram set in moti
   slow-motion or scrubbing only when studying the carom needs it.
 - Anything the traced path omits (true collision-induced cling, throw during the roll)
   is invisible to playback, by design.
+
+## Timing and rebounds after [#51](https://github.com/frendsick/pool-pattern-solver/issues/51)
+
+The selected stroke now supplies the impact speed for approach timing.
+Reconstructing power from the polyline would lose the spin at each rail.
+The cue ball follows the entire traced path, even when a square rebound
+brings it back to a point it passed on the way in. A stop stays at the
+ghost. Its short safety trace only estimates scratch risk.
