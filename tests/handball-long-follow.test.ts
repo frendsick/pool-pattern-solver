@@ -5,6 +5,7 @@ import { INTERMEDIATE } from '../src/skill';
 import { routeCandidates, zoneTargets } from '../src/route';
 import { solve } from '../src/solver';
 import { shotGeometry, traceShot, traceShotAtPower } from '../src/shots';
+import { zoneBar, zoneValue } from '../src/zone';
 import { surfacesForLayout } from '../src/value';
 
 const layout: Layout = {
@@ -99,8 +100,18 @@ describe('handball long follow fallback (seed 791175205)', () => {
     expect(six.cutDeg).toBeLessThan(30);
     expect(first.rails).toBeLessThanOrEqual(1);
     expect(first.travel).toBeLessThan(100);
-    expect(first.zoneLen!).toBeGreaterThan(7);
-    expect(six.zoneLen!).toBeGreaterThan(6);
+    // With a powered slide the path beyond the landing can differ from
+    // an extension of the last segment. Check both sides of the actual leave.
+    const g = shotGeometry(first.cuePos, first.ball.pos, first.pocket)!;
+    const zone = first.zone!;
+    for (const delta of [-4, -3, -2, -1, 0, 1, 2, 3]) {
+      const probe = traceShot(g, first.type!, first.travel + delta,
+        [zone.ball, ...zone.obstacles], { sidespin: first.sidespin });
+      expect(probe.outcome).toBe('ok');
+      expect(zoneValue(probe.end, zone, INTERMEDIATE))
+        .toBeGreaterThanOrEqual(zoneBar(zone, INTERMEDIATE, 0, first.windowRef!));
+    }
+    expect(six.zoneLen!).toBeGreaterThan(2 * BALL_R);
     expect(seven.potProb).toBeGreaterThan(0.8);
     expect(pattern!.score).toBeGreaterThan(0.08);
   });

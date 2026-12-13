@@ -8,9 +8,8 @@ import { solve } from '../src/solver';
 // 40" from the 8 for a "stop shot — stays put", leaving a long 9. A stop is
 // only surgical up close: with distance, killing the cue ball exactly gets
 // harder, and the residual roll drifts it along the aim line — forward,
-// toward the pocket the object ball just dropped in (stopDrift, and the
-// symmetric kill-drift branch of expectedNextPot). The honest price makes the
-// player's pattern win: take an angle on the 8 and flow to the 9's window.
+// toward the pocket the object ball just dropped in or back toward the
+// player. Stroke samples vary the backspin that survives the approach.
 describe('long-stop kill drift (2026-06-12 round 15)', () => {
   it('the stop landing spread grows with cue-to-ball distance', () => {
     const near = distanceSigma('stop', 0.5, 0, INTERMEDIATE, 10);

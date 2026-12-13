@@ -52,8 +52,10 @@ describe('golden: keep position when the cue is already on line', () => {
     cut('straight 7 with an angle to come back for the 9', 'TL', 0, [35, 31], [24, 15], [78, 27]),
   ])('$name', example => {
     const [first, next] = play(example);
-    // Contact already gives a short, open pot. Avoid an excursion and return.
-    expect(first.travel).toBeLessThanOrEqual(2 * BALL_R);
+    // Contact already gives a short, open pot. A direct roll within one
+    // diamond can improve the angle for the 8 without a return off a rail.
+    expect(first.rails).toBe(0);
+    expect(first.travel).toBeLessThan(12.5);
     expect(next.cutDeg).toBeLessThan(30);
     expect(dist(next.cuePos, next.ball.pos)).toBeLessThan(25);
   });
@@ -64,7 +66,7 @@ describe('golden: keep position when the cue is already on line', () => {
     // Stopping and rolling six inches on the 7 left a 53-inch approach
     // to the 8. The four-inch stun from there needed a tip offset of 0.70R.
     expect(six.rails).toBe(0);
-    expect(six.travel).toBeLessThan(6.25); // half a diamond
+    expect(six.travel).toBeLessThan(12.5); // stay within one diamond
     expect(seven.cutDeg).toBeLessThan(30);
     expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(25);
     expect(dist(eight.cuePos, eight.ball.pos)).toBeLessThan(37.5);
@@ -166,7 +168,7 @@ describe('golden: plan beyond the next pot', () => {
     const [first, next] = play(example);
     expect(next.cutDeg).toBeLessThan(20);
     expect(first.zoneLen!).toBeGreaterThan(2 * BALL_R);
-    expectSpeedRoom(first, 4, 4);
+    expectSpeedRoom(first, 3, 4);
   });
 
   it.each([

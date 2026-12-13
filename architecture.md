@@ -26,15 +26,16 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
 | --- | --- | --- | --- |
 | `geometry.ts` | 71 | 2D vector math, ray/segment-circle intersection, reflection. Pure, leaf. | None |
 | `table.ts` | 106 | Table dimensions, pockets, `Ball`/`Layout` types, `effectiveAcceptance`, `onTable`. | `geometry` |
-| `stroke.ts` | 119 | Cue-ball speed and spin from launch to contact, inverse stroke and tip limits. | None |
+| `stroke.ts` | 128 | Cue-ball speed and spin from launch to contact, inverse stroke and tip limits. | None |
 | `cushion.ts` | 71 | Cushion impulse, roll-out and sidespin decay between contacts. | `geometry`, `stroke`, `table` |
-| `shots.ts` | 546 | Shot Types, stroke verification, 30°-rule carom path, power and distance traces, obstacle and scratch clearance (ADR-0001/0003/0007). | `cushion`, `geometry`, `stroke`, `table` |
-| `skill.ts` | 602 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `INTERMEDIATE` is the shipped profile. | `geometry`, `table`, `shots`, `stroke` |
-| `zone.ts` | 647 | Position Window: the `zoneValue` scoring field + `zonePolygons` render approximation. `zoneContext`, `zonePeak`, `zoneBar`, rail-band/proximity logic. | `geometry`, `table`, `shots`, `skill` |
+| `shots.ts` | 592 | Shot Types, stroke verification, 30°-rule carom path, power and distance traces, obstacle and scratch clearance (ADR-0001/0003/0007). | `cushion`, `geometry`, `stroke`, `table` |
+| `skill.ts` | 617 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `INTERMEDIATE` is the shipped profile. | `geometry`, `table`, `shots`, `stroke` |
+| `execution.ts` | 125 | Joint pot, scratch and position probabilities from sampled strokes. | `geometry`, `shots`, `skill`, `stroke`, `table` |
+| `zone.ts` | 655 | Position Window: the `zoneValue` scoring field + `zonePolygons` render approximation. `zoneContext`, `zonePeak`, `zoneBar`, rail-band/proximity logic. | `geometry`, `table`, `shots`, `skill` |
 | `value.ts` | 166 | Backward value surfaces (ADR-0004): `V_k` rasters built from the 9 down, the shared onward-control gate (`gateFor`, `surfacesForLayout`, `zoneInputsForBall`). | `geometry`, `table`, `skill`, `zone` |
-| `route.ts` | 778 | Route exploration & scoring: `zoneTargets`, `routeCandidates` (fast prune), `expectedNextPot` (landing-spread quadrature), `pocketRisk`, `clearanceRisk`, `finalSafetyRoute` (the final ball's no-scratch pot). | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `stroke` |
+| `route.ts` | 740 | Route proposals, `evaluateRoute` and `finalSafetyRoute`. | `execution`, `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `stroke` |
 | `seed.ts` | 187 | Ball-in-hand seeds: angle×distance grid per pocket + shotline-aligned `alignedCuts`. Produces the beam search's `initialNodes`. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `solver`(types) |
-| `solver.ts` | 464 | Beam search over Patterns. `solve`, `solveFromCue`, `previewLegFromCue`, `expandNodes`, `finalize`. The orchestrator. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `seed`, `explain`, `stroke` |
+| `solver.ts` | 514 | Beam search over Patterns. `solve`, `solveFromCue`, `previewLegFromCue`, `expandNodes`, `finalize`. The orchestrator. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `seed`, `explain`, `stroke` |
 | `explain.ts` | 65 | Turns a `PlannedShot` into one human-readable sentence. | `geometry`, `shots`, `skill`, `solver`(types) |
 | `generator.ts` | 110 | Solver-validated layout generation: rejection-sample positions, `solve`, accept on score. `mulberry32` seeded RNG. | `geometry`, `table`, `skill`, `solver`, `shots` |
 | `generator.worker.ts` | 9 | Runs the existing generator in a Web Worker. | `generator`, `generation` |
@@ -63,7 +64,7 @@ stroke ──► cushion             (friction and spin transfer)
                │
              value              (backward V_k surfaces, ADR-0004)
                │
-             route              (route candidates + scoring)
+execution ─► route              (route candidates + scoring)
             ╱   │
         seed    │
             ╲   │
@@ -132,15 +133,12 @@ scoring each leg against those backward surfaces.
  │       │       │                 per-pocket fallback only if nothing clears.
  │       │       ▼
  │       │  top EVAL_CAP candidates:
- │       │     expectedNextPot()   full landing-spread quadrature:        [route.ts]
- │       │         integrate over the cue's landing distribution
- │       │         (speed sigma + carom-direction sigma), gated by the
- │       │         next window's zoneValue.  × type ease × windowFactor
- │       │     pocketRisk × clearanceRisk   penalize paths skimming a     [route.ts]
- │       │                                  pocket mouth / threading balls
+ │       │     evaluateRoute()     price sampled strokes                [route.ts]
+ │       │     evaluateStroke()    aim, speed and both tip offsets      [execution.ts]
+ │       │         actual contact → pot, cue path and leave per sample
  │       │       │
  │       │       ▼
- │       │  child.score   = parent.score × eNext × risk
+ │       │  child.score   = parent.score × conditional factor
  │       │  child.sortKey = score × complexityDiscount × alignBoost
  │       │                  (sortKey ranks, score is the REPORTED prob)
  │       │       │
@@ -150,11 +148,8 @@ scoring each leg against those backward surfaces.
  │    (each Node carries done[] = shots so far, pending = the shot at ball k)
  │
  │ ── 4. FINALIZE ────────────────────────────────────────────  [solver.ts]
- │    Choose the first node with a complete final route. Append its last shot.
- │    finalSafetyRoute: the final ball has no next window, so its Route   [route.ts]
- │       is the open pocket x shot type maximizing P(pot) x P(no scratch)
- │       at minimal natural travel, scratch priced by pocketRisk, folded
- │       into Pattern.score (an all-scratch 9 collapses the leg).
+ │    Compare complete finishes with finalSafetyRoute.                  [route.ts]
+ │    Each finish includes the chance of a scratch given a successful pot.
  │    resolveShotZones: re-derive each shot's Position Window from the
  │       shared backward surfaces so renderer + explanation use the SAME
  │       zone the route was scored against, remeasure zoneLen/entryDeg.
@@ -166,19 +161,13 @@ scoring each leg against those backward surfaces.
 
 ### Scoring of one leg (the heart of it)
 
-For a candidate that pots ball `k` and routes the cue toward ball `k+1`'s window:
-
-```
-P(this leg) = P(pot k)                         ◄ skill.ts: cut angle + distance + contact noise
-            × P(reach k+1's window)             ◄ route.ts expectedNextPot:
-                = ∫ over landing distribution        landing spread = speed σ ⊕ carom-direction σ
-                    zoneValue(landing, next) dL       gated by next window (zone.ts)
-              × type ease                        ◄ skill.ts: stop 0.99 ... draw 0.85, draw rail-room
-              × windowFactor                     ◄ relative quality bar (80% of best effective)
-            × pocketRisk × clearanceRisk          ◄ route.ts: scratch / thread-the-needle penalties
-
-Pattern score = Π over all legs  (this is Run-out Probability, the maximand)
-```
+Each sample contributes its weight times the chance of making the pot.
+For position, multiply that contribution by the value of the resulting
+leave. A miss, scratch or collision contributes zero to the joint result.
+Dividing by total pot probability gives the conditional position estimate.
+The first stroke replaces the seed's pot estimate. Later strokes adjust the
+pot already priced at arrival. See the [solver guide](docs/solver-guide.md)
+for delivery reliability and the remaining uncertainty at the cushion.
 
 `sortKey` (used only for ranking inside the beam) multiplies in a `complexityDiscount`
 (prefer simpler routes on near-ties) and `alignBoost` (prefer entries along the next

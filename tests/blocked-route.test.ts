@@ -8,9 +8,8 @@ import { solve } from '../src/solver';
 // follow whose cue-ball path threaded the 9 with a 0.2" edge gap — "for most
 // of the path the cue ball is blocked by the 9". A short clean follow to the
 // top side reaches position for the 7 with every lane wide open and almost the
-// same run-out value, so the blocked route should lose. The coarse landing
-// quadrature can't see a centerline grazing a ball (it samples direction only
-// at 0 and +/-1.732 sigma), so clearanceRisk prices the lane explicitly.
+// same run-out value, so the blocked route should lose. A sampled stroke
+// that clips the 9 cannot earn credit for the planned leave.
 describe('blocked cue-ball routes lose to open lanes (seed 1147167)', () => {
   const layout: Layout = {
     seed: 1147167,

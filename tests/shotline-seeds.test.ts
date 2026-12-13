@@ -75,9 +75,9 @@ describe('shotline-aligned seeds (image #31)', () => {
       return Math.min(a, Math.PI - a) < (20 * Math.PI) / 180;
     });
     expect(folds.length).toBeGreaterThan(0);
-    // The fold must compete with the best available leave on this layout.
-    const best = Math.max(...children.map(n => n.done[0].eNext ?? 0));
-    const fold = Math.max(...folds.map(n => n.done[0].eNext ?? 0));
-    expect(fold).toBeGreaterThan(0.95 * best);
+    // Rank the whole stroke, including the pot. The fold should survive
+    // even if the beam retained only its better half.
+    expect(children.indexOf(folds[0])).toBeLessThan(children.length / 2);
+    expect(folds[0].done[0].eNext).toBeGreaterThan(0.7);
   });
 });

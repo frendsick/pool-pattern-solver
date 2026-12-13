@@ -50,10 +50,30 @@ export interface ShotGeometry {
 export function shotGeometry(cue: Vec, ball: Vec, pocket: Pocket): ShotGeometry | null {
   const aim = norm(sub(pocket.target, ball));
   const ghost = sub(ball, scale(aim, 2 * BALL_R));
-  if (!onTable(ghost)) return null;
   const toGhost = sub(ghost, cue);
   const dCueGhost = Math.max(dist(cue, ghost), 1e-6);
   const cueDir = norm(toGhost);
+  return impactGeometry(aim, ghost, cueDir, dCueGhost, dist(ball, pocket.target), pocket);
+}
+
+/** Recompute the cut at the first contact along an imperfect aim line. */
+export function shotWithAimError(
+  g: ShotGeometry, cue: Vec, ball: Vec, error: number, obstacles: Vec[],
+): ShotGeometry | null {
+  if (error === 0) return cuePathClear(cue, g.ghost, obstacles) ? g : null;
+  const cueDir = rotate(g.cueDir, error);
+  const distance = rayCircleHit(cue, cueDir, ball, 2 * BALL_R, Infinity);
+  if (distance === null) return null;
+  const ghost = add(cue, scale(cueDir, distance));
+  if (!cuePathClear(cue, ghost, obstacles)) return null;
+  const aim = norm(sub(ball, ghost));
+  return impactGeometry(aim, ghost, cueDir, distance, g.dBallPocket, g.pocket);
+}
+
+function impactGeometry(
+  aim: Vec, ghost: Vec, cueDir: Vec, dCueGhost: number, dBallPocket: number, pocket: Pocket,
+): ShotGeometry | null {
+  if (!onTable(ghost)) return null;
   const cosCut = dot(cueDir, aim);
   if (cosCut <= 0.02) return null; // >~89 degrees: not a real shot
   const cut = Math.acos(Math.min(1, cosCut));
@@ -67,7 +87,7 @@ export function shotGeometry(cue: Vec, ball: Vec, pocket: Pocket): ShotGeometry 
     cut,
     tangent,
     dCueGhost,
-    dBallPocket: dist(ball, pocket.target),
+    dBallPocket,
   };
 }
 
@@ -139,7 +159,7 @@ const CURVE_SEGS = 6;
 /** Roll-out share of a ball launched without spin, including its initial slide.
  * https://drdavepoolinfo.com/technical_proofs/TP_4-1.pdf
  */
-const SLIDING_DISTANCE_SHARE = (25 + 24 * SLIDE_ROLL_RATIO) / 49;
+export const SLIDING_DISTANCE_SHARE = (25 + 24 * SLIDE_ROLL_RATIO) / 49;
 
 export interface CaromCurve {
   /** Slide-phase polyline, offsets from the contact point (origin excluded). */
@@ -176,14 +196,9 @@ const caromUnits = new WeakMap<ShotGeometry, Partial<Record<ShotType, CaromUnit>
  * share it kept. Before cushions, every term scales with v², so the shape
  * scales linearly with the free-cloth travel equivalent of the impact energy.
  */
-function caromUnit(g: ShotGeometry, type: ShotType): CaromUnit | null {
-  // Stun slides straight down the tangent.
-  if (type === 'stop' || type === 'stun') return null;
-  const cached = caromUnits.get(g);
-  if (cached?.[type]) return cached[type];
+function slideAtRoll(g: ShotGeometry, k: number) {
   const s = Math.sin(g.cut);
   const c = Math.cos(g.cut);
-  const k = contactRoll(type);
   const q = Math.hypot((1 - k) * s, k * c);
   const pts: Vec[] = [];
   let arc = 0;
@@ -199,8 +214,17 @@ function caromUnit(g: ShotGeometry, type: ShotType): CaromUnit | null {
   }
   const p2 = ((s * (5 + 2 * k)) / 7) ** 2 + ((2 * k * c) / 7) ** 2;
   const roll = p2 / (2 * SLIDE_ROLL_RATIO);
+  return { pts, arc, roll, slip: q };
+}
+
+function caromUnit(g: ShotGeometry, type: ShotType): CaromUnit | null {
+  // Stun slides straight down the tangent.
+  if (type === 'stop' || type === 'stun') return null;
+  const cached = caromUnits.get(g);
+  if (cached?.[type]) return cached[type];
+  const { pts, arc, roll } = slideAtRoll(g, contactRoll(type));
   const dir = departureDir(g, type)!;
-  const locus = add(prev, scale(dir, roll));
+  const locus = add(pts[pts.length - 1], scale(dir, roll));
   const len = Math.hypot(locus.x, locus.y);
   const unit = { pts, arc, roll, locusDir: scale(locus, 1 / len), eta: len / (arc + roll) };
   if (cached) cached[type] = unit;
@@ -450,20 +474,42 @@ interface ShotOptions {
   closedPockets?: boolean;
 }
 
+// The object-ball impulse removes normal speed without consuming sidespin.
+// The carom slide lasts 2/7 of the initial slip speed divided by slide friction.
+function spinAfterSlide(spin: number, loss: number, slip: number, impact: number) {
+  return decaySpin(spin, loss + 2 / 7 * slip * impact * SLIDE_ROLL_RATIO, 0);
+}
+
 /** Use the actual launch offset and time on the cloth before the first cushion. */
 export function caromSpin(g: ShotGeometry, type: ShotType, sidespin: Sidespin, hit: number) {
   if (!sidespin || type === 'stop') return undefined;
   const roll = contactRoll(type);
   const { spin, loss } = spinApproach(g.dCueGhost, hit, roll, sidespin);
-  // The object-ball impulse removes normal speed without consuming sidespin.
-  // The carom slide lasts 2/7 of the initial slip speed divided by slide friction.
   const slip = Math.hypot((1 - roll) * Math.sin(g.cut), roll * Math.cos(g.cut));
   // Stun and near-straight shots omit the slide polyline. Count the
   // slide time once, then start rolling decay at the actual transition.
   const unit = caromUnit(g, type);
   const rollingStart = hit * (unit ? 2 * SLIDE_ROLL_RATIO * unit.roll : (5 / 7 * Math.sin(g.cut)) ** 2);
-  return { spin: decaySpin(spin, loss + 2 / 7 * slip * rollingSpeed(hit) * SLIDE_ROLL_RATIO, 0),
+  return { spin: spinAfterSlide(spin, loss, slip, rollingSpeed(hit)),
     rollingStart };
+}
+
+/** Trace a single observed impact. Its roll can fall between any two Shot Types. */
+export function traceContact(
+  g: ShotGeometry, contact: { speed: number; roll: number; loss: number }, spin: number, obstacles: Vec[],
+) {
+  const { speed, roll: k, loss } = contact;
+  const { pts, arc, roll, slip } = slideAtRoll(g, k);
+  const scaleBy = 2 * SLIDE_ROLL_RATIO * rollingEnergy(speed);
+  const travel = (arc + roll) * scaleBy;
+  const s = Math.sin(g.cut);
+  const dir = travel <= 1e-6 ? g.aim :
+    norm(add(scale(g.tangent, s * (5 + 2 * k)), scale(g.aim, 2 * k * Math.cos(g.cut))));
+  const curve = s < 0.03 || !k || travel <= 1e-6 ? undefined :
+    { offsets: pts.map(p => scale(p, scaleBy)), arc: arc * scaleBy };
+  return tracePathAtPower(g.ghost, dir, travel, obstacles, {
+    curve, spin: spinAfterSlide(spin, loss, slip, speed), rollingStart: roll * scaleBy, sample: true,
+  });
 }
 
 export function traceShotAtPower(

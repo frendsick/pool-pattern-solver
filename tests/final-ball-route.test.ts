@@ -1,15 +1,14 @@
 // The final ball (the 9) gets a Route too — but no next Position Window to
 // reach, so it is chosen for SAFETY (issue #18, ADR-0006, CONTEXT.md: Route /
 // Run-out Probability). The pocket x shot type maximizing P(pot) x P(no
-// scratch) at minimal natural travel, tie-broken toward the easiest type, with
-// scratch priced through the same pocketRisk machinery as mid-rack scratch and
-// folded into the reported run-out probability.
+// scratch | pot) at minimal natural travel. The reported probability
+// counts only strokes that both make the pot and avoid the scratch.
 
 import { describe, it, expect } from 'vitest';
 import { vec } from '../src/geometry';
-import { Layout, POCKETS } from '../src/table';
+import { Layout } from '../src/table';
 import { INTERMEDIATE } from '../src/skill';
-import { zoneContext, zoneValue } from '../src/zone';
+import { evaluateStroke } from '../src/execution';
 import { finalSafetyRoute } from '../src/route';
 import { sceneForStep } from '../src/scene';
 import { solve, solveFromCue } from '../src/solver';
@@ -69,10 +68,7 @@ describe('final ball safety Route (issue #18)', () => {
     expect(route.potProb).toBeGreaterThan(0.4);
   });
 
-  it('prices a forced scratch through pocketRisk (no route avoids the pocket)', () => {
-    // A 9 jammed by the bottom-left, cue crowding it: every pottable pocket x
-    // type runs the cue into a pocket mouth. pocketRisk floors the route rather
-    // than rejecting it (probabilistic, like mid-rack scratch).
+  it('prices a finish with an intended scratch from actual deviations', () => {
     const route = finalSafetyRoute(vec(4, 25), vec(8, 20), INTERMEDIATE)!;
     expect(route).not.toBeNull();
     expect(route.noScratch).toBeLessThan(0.5);
@@ -86,19 +82,14 @@ describe('final ball safety Route (issue #18)', () => {
     expect(pattern).not.toBeNull();
     expect(pattern.shots).toHaveLength(1);
     const nine = pattern.shots[0];
-    const route = finalSafetyRoute(vec(4, 25), vec(8, 20), INTERMEDIATE)!;
+    const route = finalSafetyRoute(vec(4, 25), vec(8, 20), INTERMEDIATE, true)!;
     expect(nine.type).toBe(route.type);
     expect(nine.pocket.id).toBe(route.pocket.id);
 
-    // The reported score is the pot-only leg value times P(no scratch): the
-    // scratch penalty is in the run-out probability, not just the diagram.
-    let bestPot = 0;
-    for (const p of POCKETS) {
-      const zc = zoneContext(vec(8, 20), p, []);
-      if (!zc.ballPathClear) continue;
-      bestPot = Math.max(bestPot, zoneValue(vec(4, 25), zc, INTERMEDIATE));
-    }
-    expect(pattern.score).toBeCloseTo(bestPot * route.noScratch, 5);
+    const sample = evaluateStroke(route.g, route.type, 0, route.stroke, [], INTERMEDIATE, true);
+    expect(nine.potProb).toBeCloseTo(sample.pot, 8);
+    expect(pattern.score).toBeCloseTo(sample.safe, 8);
+    expect(pattern.score).toBeCloseTo(nine.potProb * route.noScratch, 8);
     // Collapsed well below the per-shot acceptance bar generation rejects on.
     expect(pattern.score).toBeLessThan(0.49);
   });

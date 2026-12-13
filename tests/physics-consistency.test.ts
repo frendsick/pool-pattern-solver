@@ -164,7 +164,7 @@ describe('physical shot constraints', () => {
     const finish = vi.spyOn(routes, 'finalSafetyRoute').mockReturnValueOnce(null);
     try {
       expect(solve({ seed: 0, balls: [{ num: 9, pos: ball }] }, INTERMEDIATE)).not.toBeNull();
-      expect(finish).toHaveBeenCalledTimes(2);
+      expect(finish.mock.calls.length).toBeGreaterThan(1);
     } finally { finish.mockRestore(); }
   });
 

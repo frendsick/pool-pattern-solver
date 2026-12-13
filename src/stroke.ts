@@ -5,7 +5,7 @@ const SLIDING_FRICTION = 0.2;
 export const ROLLING_FRICTION = 0.01;
 export const SLIDE_ROLL_RATIO = ROLLING_FRICTION / SLIDING_FRICTION;
 const SPEED_SQUARED_PER_INCH = 2 * ROLLING_FRICTION * 9.81 * 0.0254;
-const TIP_LIMIT = 0.5; // radius fraction, shared between both tip axes
+export const TIP_LIMIT = 0.5; // radius fraction, shared between both tip axes
 export const SPIN_GAIN = 2.5;
 
 export interface Stroke {
@@ -29,7 +29,13 @@ const heightLimit = (sidespin: number) => TIP_LIMIT * Math.sqrt(1 - sidespin ** 
 // Rω equals the current speed. This gives the fraction of launch energy left.
 const rollingShare = (height: number) => (SPIN_GAIN * (1 + height) / (SPIN_GAIN + 1)) ** 2;
 
-/** Speed in m/s and vertical spin Rω/v on arrival, or null if the cue cannot reach contact. */
+// Express cloth time as rolling speed loss. Overspin accelerates the ball
+// while it slides, but sidespin still decays during that time.
+function approachLoss(speed: number, transition: number, impact: number) {
+  return Math.abs(speed - transition) * SLIDE_ROLL_RATIO + (transition - impact);
+}
+
+/** Speed in m/s, vertical spin Rω/v and cloth time, or null if the cue cannot reach contact. */
 export function contactAt({ speed, height }: Stroke, distance: number) {
   const launch = rollingEnergy(speed);
   if (!(speed > 0) || Math.abs(height) > TIP_LIMIT || distance < 0 ||
@@ -42,11 +48,14 @@ export function contactAt({ speed, height }: Stroke, distance: number) {
     const loss = Math.sign(launch - rolling) * distance / SLIDE_ROLL_RATIO;
     const v = rollingSpeed(launch - loss);
     const initial = launchSpin(height, 0).roll;
-    return { speed: v, roll: (initial * speed + SPIN_GAIN * (speed - v)) / v };
+    return { speed: v, roll: (initial * speed + SPIN_GAIN * (speed - v)) / v,
+      loss: approachLoss(speed, v, v) };
   }
   const remaining = rolling + slide - distance;
   // Ignore roundoff when the ball comes to rest exactly at contact.
-  return remaining > 4 * Number.EPSILON * launch ? { speed: rollingSpeed(remaining), roll: 1 } : null;
+  if (remaining <= 4 * Number.EPSILON * launch) return null;
+  const impact = rollingSpeed(remaining);
+  return { speed: impact, roll: 1, loss: approachLoss(speed, rollingSpeed(rolling), impact) };
 }
 
 /** Lowest impact energy that can retain the requested spin within the tip limit. */
@@ -77,7 +86,7 @@ export function spinApproach(distance: number, hit: number, roll: number, sidesp
   const speed = rollingSpeed(launch);
   const impact = rollingSpeed(hit);
   const transition = approach ? rollingSpeed(launch * rollingShare(approach.height)) : impact;
-  const loss = (speed - transition) * SLIDE_ROLL_RATIO + (transition - impact);
+  const loss = approachLoss(speed, transition, impact);
   return { spin: launchSpin(0, sidespin).spin * speed, loss };
 }
 

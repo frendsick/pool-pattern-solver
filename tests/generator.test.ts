@@ -46,18 +46,20 @@ describe('solver-validated generator', () => {
     );
   }, 120000);
 
-  it('keeps a continuation that crosses the score floor through rounded quadrature weights', () => {
+  it('charges each Route once and retains a continuation just above the score floor', () => {
     const zeros = { stop: 0, follow: 0, stun: 0, runThrough: 0, lowTouch: 0, draw: 0 };
-    const ones = { stop: 1, follow: 1, stun: 1, runThrough: 1, lowTouch: 1, draw: 1 };
+    const reliability = { stop: 0.8, follow: 0.8, stun: 0.8, runThrough: 0.8, lowTouch: 0.8, draw: 0.8 };
     const skill = { ...INTERMEDIATE, aimSigma: 0, throwSigma: 0,
-      speedSigma: zeros, speedSigmaFloor: zeros, dirSigma: zeros, typeReliability: ones,
+      speedSigma: zeros, speedSigmaFloor: zeros, dirSigma: zeros, typeReliability: reliability,
+      launchSpeedSigma: zeros, tipHeightSigma: 0, tipSideSigma: 0,
+      drawShortEase: 1, drawDistFactor: 0, positionTravelScale: Infinity,
       stopDrift: 0, railNoise: 0, railDirSigma: 0, sidespinRailDirSigma: 0,
       sidespinReliability: 1, straightFollowMultiRailReliability: 1 };
     const layout = { seed: 0, balls: [25, 50, 75].map((x, i) => ({
       num: i + 7, pos: { x, y: 25 },
     })) };
     const full = solve(layout, skill)!;
-    expect(full).not.toBeNull();
+    expect(full.score).toBeCloseTo(0.8 ** 2, 8);
     expect(solve(layout, skill, full.score * 0.999999)?.score).toBe(full.score);
     expect(solve(layout, skill, full.score * 1.01)).toBeNull();
   }, 30000);
