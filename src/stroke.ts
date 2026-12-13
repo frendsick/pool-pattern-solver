@@ -2,11 +2,11 @@
 // The impulse of a level tip at height h/R gives Rω/v = 5h/(2R).
 // https://drdavepoolinfo.com/technical_proofs/new/TP_A-12.pdf
 const SLIDING_FRICTION = 0.2;
-const ROLLING_FRICTION = 0.01;
+export const ROLLING_FRICTION = 0.01;
 export const SLIDE_ROLL_RATIO = ROLLING_FRICTION / SLIDING_FRICTION;
 const SPEED_SQUARED_PER_INCH = 2 * ROLLING_FRICTION * 9.81 * 0.0254;
 const TIP_LIMIT = 0.5; // radius fraction, shared between both tip axes
-const SPIN_GAIN = 2.5;
+export const SPIN_GAIN = 2.5;
 
 export interface Stroke {
   /** Cue-ball launch speed in m/s. */
@@ -68,6 +68,17 @@ function rollingApproach(sidespin: number) {
   const retained = rollingShare(height);
   const slide = (1 - retained) * SLIDE_ROLL_RATIO;
   return { height, slide, total: retained + slide };
+}
+
+/** Launch sidespin in m/s and the approach time expressed as rolling speed loss. */
+export function spinApproach(distance: number, hit: number, roll: number, sidespin: number) {
+  const approach = roll === 1 ? rollingApproach(sidespin) : null;
+  const launch = approach ? (hit + distance) / approach.total : hit + distance / SLIDE_ROLL_RATIO;
+  const speed = rollingSpeed(launch);
+  const impact = rollingSpeed(hit);
+  const transition = approach ? rollingSpeed(launch * rollingShare(approach.height)) : impact;
+  const loss = (speed - transition) * SLIDE_ROLL_RATIO + (transition - impact);
+  return { spin: launchSpin(0, sidespin).spin * speed, loss };
 }
 
 /** Impact ceiling from launch power and the distance needed to reach natural roll. */

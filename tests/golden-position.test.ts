@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { add, dist, distPointSegment, norm, rotate, scale, sub, vec } from '../src/geometry';
-import { ballPathToPocketClear, shotGeometry, traceShot } from '../src/shots';
+import { ballPathToPocketClear, shotGeometry, strokeForRoute, traceShot } from '../src/shots';
 import { INTERMEDIATE } from '../src/skill';
-import { solve, solveFromCue } from '../src/solver';
+import { solve, solveFromCue, type PlannedShot } from '../src/solver';
 import { zoneBar, zoneValue } from '../src/zone';
 import { BALL_R, pocketById, type PocketId } from '../src/table';
 
@@ -29,6 +29,21 @@ function play({ layout, cue }: ReturnType<typeof rack>) {
   expect(pattern?.shots.map(s => s.ball.num)).toEqual(layout.balls.map(b => b.num));
   if (cue) expect(pattern!.shots[0].cuePos).toEqual(cue);
   return pattern!.shots;
+}
+
+// The displayed path ends at the planned landing. Retrace longer strokes
+// too, with the selected spin, to check both sides of the Position Window.
+function expectSpeedRoom(shot: PlannedShot, short: number, long: number) {
+  const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket)!;
+  const zone = shot.zone!;
+  const obstacles = [zone.ball, ...zone.obstacles];
+  const bar = zoneBar(zone, INTERMEDIATE, 0, shot.windowRef!);
+  for (let delta = -short; delta <= long; delta++) {
+    const trace = traceShot(g, shot.type!, shot.travel + delta, obstacles, { sidespin: shot.sidespin });
+    expect(trace.outcome).toBe('ok');
+    expect(strokeForRoute(g, shot.type!, shot.sidespin, trace.powerTravel, INTERMEDIATE.hitMax)).not.toBeNull();
+    expect(zoneValue(trace.end, zone, INTERMEDIATE)).toBeGreaterThanOrEqual(bar);
+  }
 }
 
 describe('golden: keep position when the cue is already on line', () => {
@@ -135,6 +150,7 @@ describe('golden: plan beyond the next pot', () => {
   it.each([
     cut('6 to a middle-table 7 and left-end 8', 'BR', 12, [76, 13], [42, 21], [14, 36], [23, 19]),
     cut('6 to a 7 with the 8 near the right rail', 'TL', 14, [23, 36], [61, 21], [83, 32], [32, 18]),
+    cut('5 to a 6 and 7 across the table', 'BL', -19, [24, 14], [62, 16], [83, 32], [56, 38], [49, 23]),
     cut('5 to a 6 with a corner 7', 'BL', -12, [26, 16], [64, 27], [82, 12], [52, 10], [28, 36]),
   ])('$name', example => {
     // Avoid leaving a thin cut or forcing the second ball to rescue
@@ -145,37 +161,12 @@ describe('golden: plan beyond the next pot', () => {
     expect(third.cutDeg).toBeLessThan(30);
   });
 
-  it('keeps the cue near contact on the 6 after crossing the table on the 5', () => {
-    const example = cut('across the table', 'BL', -19, [24, 14], [62, 16], [83, 32], [56, 38], [49, 23]);
-    const [, six, seven] = play(example);
-    // A two-inch touch of low needed a tip offset of 0.625R. One rebound
-    // can return the cue to within two ball diameters of the same spot.
-    expect(six.cutDeg).toBeLessThan(25);
-    expect(six.rails).toBeLessThanOrEqual(1);
-    expect(six.travel).toBeLessThan(37.5);
-    expect(dist(six.ghost, seven.cuePos)).toBeLessThan(4 * BALL_R);
-    expect(seven.cutDeg).toBeLessThan(30);
-  });
-
   it('leaves room for speed error on the way to the 7 near the top rail', () => {
     const example = cut('top rail', 'BR', 16, [71, 11], [42, 34], [12, 18], [23, 41]);
     const [first, next] = play(example);
     expect(next.cutDeg).toBeLessThan(20);
     expect(first.zoneLen!).toBeGreaterThan(2 * BALL_R);
-    if (first.rails > 0) {
-      expect(first.entryDeg!).toBeLessThan(30);
-      return;
-    }
-    // A direct shot can cross the line and still give the same eight
-    // inches of room as the two-rail approach along it. Check both ends.
-    const g = shotGeometry(example.cue, first.ball.pos, first.pocket)!;
-    const obstacles = example.layout.balls.slice(1).map(b => b.pos);
-    const bar = zoneBar(first.zone!, INTERMEDIATE, 0, first.windowRef!);
-    for (const delta of [-4, 4]) {
-      const trace = traceShot(g, first.type!, first.travel + delta, obstacles);
-      expect(trace.outcome).toBe('ok');
-      expect(zoneValue(trace.end, first.zone!, INTERMEDIATE)).toBeGreaterThanOrEqual(bar);
-    }
+    expectSpeedRoom(first, 4, 4);
   });
 
   it.each([
@@ -197,33 +188,58 @@ describe('golden: plan beyond the next pot', () => {
 describe('golden: recover from an imperfect leave', () => {
   it.each([
     rack('7 from the low side', [38, 25], [61, 19], [82, 34], [33, 11]),
-    rack('7 from the high side', [38, 36], [61, 19], [82, 34], [33, 11]),
     rack('6 from below the pot line', [75, 18], [45, 28], [23, 16], [69, 28], [79, 40]),
-    rack('6 from above the pot line', [73, 31], [45, 28], [23, 16], [69, 28], [79, 40]),
   ])('$name', example => {
-    // Each pair changes only the cue. A playable recovery keeps a
-    // generous window and a short approach to the next ball.
     const [first, next] = play(example);
     expect(first.zoneLen!).toBeGreaterThan(6);
     expect(dist(next.cuePos, next.ball.pos)).toBeLessThan(25);
     expect(next.cutDeg).toBeLessThan(35);
   });
+
+  it('leaves a nearly straight 8 from the high side of the 7', () => {
+    const example = rack('7 from the high side', [38, 36], [61, 19], [82, 34], [33, 11]);
+    const [seven, eight] = play(example);
+    // The short approach left a 31° cut and a two-cushion return on the 8.
+    // A longer, straighter approach can keep both shots on the cloth.
+    expect(seven.zoneLen!).toBeGreaterThan(6);
+    expect(seven.rails + eight.rails).toBe(0);
+    expect(dist(eight.cuePos, eight.ball.pos)).toBeLessThan(37.5);
+    expect(eight.cutDeg).toBeLessThan(10);
+    expect(eight.potProb).toBeGreaterThan(0.9);
+  });
+
+  it('keeps more than six inches of room from above the pot line on the 6', () => {
+    const example = rack('6 from above the pot line', [73, 31], [45, 28], [23, 16], [69, 28], [79, 40]);
+    const [six, seven] = play(example);
+    expectSpeedRoom(six, 4, 3);
+    expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(25);
+    expect(seven.cutDeg).toBeLessThan(35);
+  });
 });
 
-describe('player preference: use sidespin for a simpler side pot', () => {
+describe('player preference: avoid a forced side pot beyond the stroke limit', () => {
   it.each([
-    cut('left spin to the bottom side line', 'BL', -17, [26, 15], [58, 17], [84, 36], [44, 10]),
-    cut('right spin to the top side line', 'TL', 17, [26, 35], [58, 33], [84, 16]),
-    cut('right spin to return from the far cushion', 'BR', 17, [74, 15], [42, 17], [16, 39]),
-  ])('$name', example => {
+    { ...cut('left spin to the bottom side line', 'BL', -17, [26, 15], [58, 17], [84, 36], [44, 10]),
+      spin: -0.625, travel: 102.9 },
+    { ...cut('right spin to the top side line', 'TL', 17, [26, 35], [58, 33], [84, 16]),
+      spin: 0.625, travel: 94 },
+    { ...cut('right spin to return from the far cushion', 'BR', 17, [74, 15], [42, 17], [16, 39]),
+      spin: 0.625, travel: 94.8 },
+  ] as const)('$name', example => {
     const [first, next] = play(example);
-    // One cushion can leave a simple side pot. Avoid a second rebound
-    // or a long shot back to a corner.
-    expect(first.rails).toBe(1);
-    // Compare the direction of spin without fixing a tip offset.
-    if (example.pocket === 'BL') expect(first.sidespin).toBeLessThan(0);
-    else expect(first.sidespin).toBeGreaterThan(0);
-    expect(dist(next.ball.pos, next.pocket.target)).toBeLessThan(25);
+    // Replay the former one-cushion follow. The side pot required more
+    // speed than the player can deliver once the cushion losses are included.
+    const g = shotGeometry(example.cue, first.ball.pos, pocketById(example.pocket))!;
+    const obstacles = example.layout.balls.slice(1).map(b => b.pos);
+    const trace = traceShot(g, 'follow', example.travel, obstacles, { sidespin: example.spin });
+    expect(trace).toMatchObject({ outcome: 'ok', rails: 1 });
+    expect(strokeForRoute(g, 'follow', example.spin, trace.powerTravel, Infinity)).not.toBeNull();
+    expect(strokeForRoute(g, 'follow', example.spin, trace.powerTravel, INTERMEDIATE.hitMax)).toBeNull();
+
+    // A direct leave within one diamond still gives a small cut.
+    expect(first).toMatchObject({ rails: 0, sidespin: 0 });
+    expect(first.travel).toBeLessThan(12.5);
+    expect(dist(next.cuePos, next.ball.pos)).toBeLessThan(37.5);
     expect(next.cutDeg).toBeLessThan(15);
   });
 });

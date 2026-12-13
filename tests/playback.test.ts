@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { vec, dist, distPointSegment } from '../src/geometry';
-import { Layout, pocketById, BALL_R } from '../src/table';
+import { Layout, pocketById, BALL_R, MIN_X } from '../src/table';
 import { INTERMEDIATE } from '../src/skill';
 import { solve, solveFromCue } from '../src/solver';
 import type { PlannedShot } from '../src/solver';
@@ -87,6 +87,21 @@ describe('shot playback (issue #19)', () => {
       expect(Math.min(onApproach, onPath)).toBeLessThan(0.05);
       if (st.object) expect(distToPolyline(st.object, objLine)).toBeLessThan(0.05);
     }
+  });
+
+  it('plays a square rebound even when the cue crosses its landing on the way to the rail', () => {
+    const ghost = vec(50, 22.75), rail = vec(MIN_X, ghost.y), landing = vec(20, ghost.y);
+    const shot = makeShot({
+      type: 'stun', cuePos: vec(60, 12.75), cutDeg: 45, ghost, rails: 1,
+      path: [ghost, rail, landing], landing, travel: dist(ghost, rail) + dist(rail, landing),
+    });
+    const pb = buildPlayback(shot);
+    let closest = Infinity;
+    for (let i = 0; i <= 500; i++) {
+      closest = Math.min(closest, dist(pb.at(pb.duration * i / 500).cue, rail));
+    }
+    expect(closest).toBeLessThan(0.2);
+    expect(pb.at(pb.duration).cue).toEqual(landing);
   });
 
   it('a longer cue carom takes longer to play (duration tracks distance)', () => {

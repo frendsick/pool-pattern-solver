@@ -2,9 +2,9 @@
 // this parameter object, so a skill slider later is a pure profile swap
 // (ADR-0002). v1 ships one fixed intermediate profile.
 
-import { Vec, add, scale, norm, sub, dist } from './geometry';
+import { Vec, add, scale, dist, distPointSegment } from './geometry';
 import { maximumContactHit, minimumContactHit, strokeForContact } from './stroke';
-import { BALL_R, Pocket, effectiveAcceptance } from './table';
+import { BALL_R, Pocket, effectiveAcceptance, MIN_X, MIN_Y, MAX_X, MAX_Y } from './table';
 import {
   ShotGeometry,
   ShotType,
@@ -16,8 +16,11 @@ import {
   shotPower,
   POCKET_PACE,
   objectTravel,
-  cushionRetention,
-  caromLocus,
+  caromCurve,
+  tracePathAtPower,
+  tracePath,
+  caromSpin,
+  type CaromLocus,
 } from './shots';
 
 export interface SkillProfile {
@@ -367,11 +370,8 @@ export function railRouteFactor(
  * CONTEXT.md: Route). This is the factor that prices a position route's
  * P(reach the next zone) on the effective scale (zone value x ease), and it is
  * 0 below the pocket-pace energy minimum. Cushion losses can shorten the
- * geometric travel at that energy. The single source for what
- * the route search (route.ts) and the onward-control gate (zone.ts) each
- * computed inline three times. `rails` and `firstRailDist` come from the
- * caller's path trace: the segment index and first-segment length on a locus
- * walk, the total rail count and first-rail arc length on an exact-curve walk.
+ * geometric travel at that energy. Use the rail count and distance to
+ * first contact from the same trace that supplied the input energy.
  */
 export function routeEase(
   g: ShotGeometry,
@@ -383,11 +383,18 @@ export function routeEase(
   skill: SkillProfile,
   powerTravel = travel,
 ): number {
-  return exitEase(g, type, sidespin, skill)(rails, powerTravel, firstRailDist);
+  return exitEase(g, type, sidespin, skill).price(powerTravel) *
+    railPrice(g, type, rails, firstRailDist, skill);
+}
+
+function railPrice(
+  g: ShotGeometry, type: ShotType, rails: number, firstRail: number | null, skill: SkillProfile,
+) {
+  return rails === 0 ? 1 : drawRailFactor(type, firstRail, skill) * railRouteFactor(type, g.cut, rails, skill);
 }
 
 // Share the stroke limits and pot geometry across the speeds of one exit.
-export function exitEase(g: ShotGeometry, type: ShotType, sidespin: Sidespin, skill: SkillProfile) {
+function exitEase(g: ShotGeometry, type: ShotType, sidespin: Sidespin, skill: SkillProfile) {
   const power = shotPower(g, type);
   const roll = contactRoll(type);
   const minHit = minimumContactHit(g.dCueGhost, roll, sidespin);
@@ -396,16 +403,15 @@ export function exitEase(g: ShotGeometry, type: ShotType, sidespin: Sidespin, sk
     sidespinReliability(sidespin, g.dCueGhost, skill);
   const pot = potAtPace(g, g.pocket, skill);
   const soft = pot(g.dBallPocket * POCKET_PACE);
-  return (rails: number, powerTravel: number, firstRailDist: number | null) => {
+  const price = (powerTravel: number) => {
     if (powerTravel + 1e-9 < power.minTravel || soft <= 0) return 0;
     const hit = power.hitDistance(powerTravel);
     if (hit + 1e-9 < minHit || hit > maxHit + 1e-9) return 0;
     // The limit for reaching roll is inclusive. Launch power is exclusive.
     if (hit >= maxHit - 1e-9 && !strokeForContact(g.dCueGhost, hit, roll, sidespin, skill.hitMax)) return 0;
-    return reliability * (rails === 0 ? 1 : drawRailFactor(type, firstRailDist, skill)) *
-      railRouteFactor(type, g.cut, rails, skill) * powerFactor(hit, skill) *
-      (pot(power.objectRollout(hit)) / soft);
+    return reliability * powerFactor(hit, skill) * (pot(power.objectRollout(hit)) / soft);
   };
+  return { price, min: Math.max(power.minTravel, power.share * minHit), max: power.share * maxHit, power };
 }
 
 /** Adjust the pot already priced at pocket pace to the route's actual hit. */
@@ -417,76 +423,96 @@ export function potPaceFactor(
   return soft > 0 ? pot(objectTravel(g, type, powerTravel)) / soft : 0;
 }
 
-/** One priced step of a walked exit path, see {@link walkExit}. */
 export interface ExitStep {
-  /** Cue-ball travel to this step, inches. */
   travel: number;
-  /** Landing point. */
   point: Vec;
-  /** Cushions contacted before this step (segment index along the trace). */
   rails: number;
-  /** Path direction at this step. */
   dirAt: Vec;
-  /** routeEase at this travel (0 below pocket pace or once power runs out). */
   ease: number;
+  blocked?: boolean;
+}
+
+// Every point on the slide lies within its arc length of the ghost.
+// Beyond that radius a straight rolling trace can safely skip the slide.
+export function exitLine(g: ShotGeometry, locus: CaromLocus, obstacles: Vec[], range: number) {
+  const start = g.ghost;
+  const line = tracePath(start, locus.dir, range * locus.eta, [], { maxRails: 0 });
+  let clear = line.travelled / locus.eta;
+  const railRoom = Math.min(start.x - MIN_X, MAX_X - start.x, start.y - MIN_Y, MAX_Y - start.y);
+  let room = railRoom;
+  for (const ball of obstacles) {
+    const gap = dist(start, ball) - 2 * BALL_R;
+    room = Math.min(room, gap);
+    // The rolling leg joins the locus at the landing. Its maximum offset
+    // from that ray is bounded by the slide length.
+    if (distPointSegment(ball, start, line.end) <= 2 * BALL_R + clear * locus.arc) {
+      clear = Math.min(clear, gap);
+    }
+  }
+  const rail = line.travelled / locus.eta;
+  return { clear, room, rail: locus.arc ? Math.min(rail, railRoom / locus.arc) : rail,
+    blocked: undefined as Map<number, ExitStep> | undefined };
 }
 
 /**
- * Walk a traced exit path off the ghost ball, yielding one priced step every
- * `step` inches of travel: its landing point, the cushion count so far, the
- * path direction, and routeEase at that travel. This is the trace/segment/step
- * loop the route search (route.ts samplePath) and the onward-control gate
- * (zone.ts onwardControl) both used to inline — the caller traces (it owns the
- * range and obstacle set) and passes the points, the locus speed factor `eta`,
- * and the first-segment length for draw rail-room. `includeSegStart` samples
- * the start (t=0) of post-rail segments — the route search wants the landing
- * right at a cushion — whereas the gate starts each segment at `step`. Being a
- * generator lets the gate stop early (saturation, power exhausted) without the
- * route search losing any samples.
+ * Sample input energies. Until the first rail the landing locus is a ray.
+ * Beyond it, each speed can take a different path, even with no initial spin.
+ * A blocked speed splits the interval but does not end the scan.
  */
 export function* walkExit(
-  points: Vec[],
-  eta: number,
-  firstSeg: number | null,
-  g: ShotGeometry,
-  type: ShotType,
-  sidespin: Sidespin,
-  skill: SkillProfile,
-  step: number,
-  includeSegStart: boolean,
+  g: ShotGeometry, type: ShotType, sidespin: Sidespin, obstacles: Vec[], skill: SkillProfile,
+  step: number, range: number, locus: CaromLocus, line: ReturnType<typeof exitLine>,
+  controlFloor?: () => number,
 ): Generator<ExitStep> {
-  const ease = exitEase(g, type, sidespin, skill);
-  let s = 0; // cumulative travel at the start of the segment
-  let power = 0;
-  let retention = 1;
-  for (let i = 0; i + 1 < points.length; i++) {
-    const a = points[i];
-    const b = points[i + 1];
-    const segLen = dist(a, b);
-    if (segLen < 1e-9) continue;
-    const d = norm(sub(b, a));
-    if (i > 0) {
-      const incoming = i === 1 && dist(a, points[0]) < 1e-9
-        ? caromLocus(g, type)?.dir ?? g.aim : norm(sub(a, points[i - 1]));
-      retention *= cushionRetention(incoming, a);
-    }
-    // With rebound-only sidespin the natural walk already covers the first leg.
-    if (i === 0 && sidespin !== 0) {
-      s = power = segLen;
+  const exit = exitEase(g, type, sidespin, skill);
+  const { price, max } = exit;
+  const minimum = sidespin ? Math.max(exit.min, line.rail) : exit.min;
+  let power = Math.max(1, Math.ceil(minimum / step)) * step;
+  if (power > max) return;
+  const dir = locus.rollingDir;
+  while (power <= max) {
+    // Before the first cushion sidespin cannot change a collision.
+    // Reuse blocked powers across spin settings, keeping interval breaks.
+    const prior = line.blocked?.get(power);
+    if (prior) {
+      yield prior;
+      power += step;
       continue;
     }
-    for (let t = i === 0 || !includeSegStart ? step : 0; t <= segLen; t += step) {
-      const travel = (s + t) / eta;
-      yield {
-        travel,
-        point: add(a, scale(d, t)),
-        rails: i,
-        dirAt: d,
-        ease: ease(i, (power + t / retention) / eta, firstSeg),
+    // At higher speeds the rail-free price is an upper bound even if the
+    // path avoids a collision or uses fewer cushions.
+    const upper = price(power);
+    if (upper <= (controlFloor ? controlFloor() : 0)) break;
+    const arc = power * locus.arc;
+    const fast = arc < line.room || arc === 0;
+    if (power < line.clear && fast) {
+      if (power > range) break;
+      if (!sidespin) yield {
+        travel: power, point: add(g.ghost, scale(locus.dir, power * locus.eta)), rails: 0,
+        dirAt: locus.dir, ease: upper,
       };
+      power += step;
+      continue;
     }
-    s += segLen;
-    power += segLen / retention;
+    const state = sidespin ? caromSpin(g, type, sidespin, exit.power.hitDistance(power)) : undefined;
+    const start = fast ? add(g.ghost, scale(locus.slide, power)) : g.ghost;
+    const extra = fast ? arc : 0;
+    const tr = tracePathAtPower(start, dir, power - extra, obstacles, {
+      spin: state?.spin, rollingStart: state?.rollingStart, sample: true,
+      curve: fast ? undefined : caromCurve(g, type, power) ?? undefined,
+    });
+    if (tr.travelled + extra > range) break;
+    if (tr.outcome !== 'ok' && tr.rails === 0 && !locus.arc) break;
+    const blocked = tr.outcome !== 'ok' || (sidespin !== 0 && tr.rails === 0);
+    const firstRail = tr.firstRail === null ? null : tr.firstRail + extra;
+    const result = {
+      travel: tr.travelled + extra, point: tr.end, rails: tr.rails, dirAt: tr.dirAt,
+      ease: blocked ? 0 : upper * railPrice(g, type, tr.rails, firstRail, skill), blocked,
+    };
+    if (tr.outcome !== 'ok' && tr.rails === 0) (line.blocked ??= new Map()).set(power, result);
+    yield result;
+    // Aim for one step of additional travel on the last leg.
+    power += step / tr.retention;
   }
 }
 

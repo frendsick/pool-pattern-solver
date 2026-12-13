@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
+import { rebound } from '../src/cushion';
 import { add, angleBetween, dist, norm, rotate, scale, sub, vec } from '../src/geometry';
-import { MIN_Y, pocketById } from '../src/table';
+import { BALL_R, MIN_X, MIN_Y, pocketById } from '../src/table';
 import * as shots from '../src/shots';
 import * as routes from '../src/route';
 import { finalSafetyRoute, expectedNextPot, pocketRisk } from '../src/route';
 import { solve } from '../src/solver';
-import { INTERMEDIATE, potProbability, routeEase, walkExit } from '../src/skill';
+import { INTERMEDIATE, potProbability, routeEase, walkExit, exitLine } from '../src/skill';
 import { zoneContext, zoneValue } from '../src/zone';
 
 const ball = vec(50, 25);
@@ -66,17 +67,70 @@ describe('physical shot constraints', () => {
     expect(dist(left.points[rail + 1], right.points[rail + 1])).toBeGreaterThan(0.01);
   });
 
-  it('loses sidespin across successive cushion contacts', () => {
-    const tr = shots.tracePath(vec(25, 25), vec(1, 0), 220, [], { sidespin: 0.5 });
-    expect(tr.outcome).toBe('ok');
-    expect(tr.rails).toBe(2);
-    const turns = [1, 2].map(i => {
-      const incoming = norm(sub(tr.points[i], tr.points[i - 1]));
-      const outgoing = sub(tr.points[i + 1], tr.points[i]);
-      return angleBetween(vec(-incoming.x, incoming.y), outgoing);
-    });
-    expect(turns[1]).toBeGreaterThan(0);
-    expect(turns[1]).toBeLessThan(0.75 * turns[0]);
+  it('carries rail-induced spin to the second cushion when hit firmly', () => {
+    const start = vec(88, 30), dir = norm(vec(1, 1));
+    const soft = shots.tracePathAtPower(start, dir, 60, []);
+    const firm = shots.tracePathAtPower(start, dir, 150, []);
+    expect(soft.outcome).toBe('ok');
+    expect(firm.outcome).toBe('ok');
+    expect(soft.rails).toBe(2);
+    expect(firm.rails).toBe(2);
+    expect(dist(soft.points[2], firm.points[2])).toBeLessThan(1e-9);
+
+    // Only the slower ball has time to lose all its spin between cushions.
+    const incoming = norm(sub(soft.points[2], soft.points[1]));
+    const unspun = rebound(incoming, 'y', 1, 0);
+    expect(dist(soft.dirAt, unspun.dir)).toBeLessThan(1e-9);
+    expect(angleBetween(firm.dirAt, unspun.dir)).toBeGreaterThan(0.05);
+
+    const replay = shots.tracePath(start, dir, firm.travelled, []);
+    expect(replay.outcome).toBe('ok');
+    expect(replay.powerTravel).toBeCloseTo(150, 2);
+    expect(dist(replay.end, firm.end)).toBeLessThan(0.001);
+  });
+
+  it.each([
+    ['stun', -0.25, 53], ['runThrough', -0.25, 67], ['follow', -0.5, 259],
+    ['follow', 0, 205], // An intermediate estimate scratches at the second rail.
+  ] as const)('recovers the %s stroke even when trial powers cross a rail', (type, sidespin, power) => {
+    const g = shots.shotGeometry(vec(53, 20), vec(74, 15), pocketById('BR'))!;
+    const known = shots.traceShotAtPower(g, type, power, [], { sidespin });
+    const traced = shots.traceShot(g, type, known.travelled, [], { sidespin });
+    expect(known.outcome).toBe('ok');
+    expect(traced.outcome).toBe('ok');
+    expect(dist(known.end, traced.end)).toBeLessThan(0.01);
+  });
+
+  it('validates obstacles at the resolved power, including the slide', () => {
+    const cue = vec(53, 20), eight = vec(74, 15), pocket = pocketById('BR');
+    const g = shots.shotGeometry(cue, eight, pocket)!;
+    const known = shots.traceShotAtPower(g, 'follow', 140, [], { sidespin: 0.25 });
+    const traced = shots.traceShot(g, 'follow', known.travelled, [vec(77, 17)], { sidespin: 0.25 });
+    expect(traced.outcome).toBe('ok');
+    expect(dist(known.end, traced.end)).toBeLessThan(0.01);
+
+    const blocked = zoneContext(eight, pocket, [vec(74, 20)], [],
+      p => dist(p, vec(80, 34)) < 2 ? 1 : 0);
+    expect(zoneValue(cue, blocked, INTERMEDIATE)).toBe(0);
+    const clear = zoneContext(eight, pocket, [vec(80, 17)], [],
+      p => dist(p, known.end) < 3 ? 1 : 0);
+    expect(zoneValue(cue, clear, INTERMEDIATE)).toBeGreaterThan(0);
+
+    // Blocked lower speeds must not exhaust the scan. The longer slide
+    // clears the ball and the two rebounds leave only 57 inches of travel.
+    const late = zoneContext(eight, pocket, [vec(77, 18)], [],
+      p => dist(p, vec(72, 33)) < 3 ? 1 : 0);
+    expect(zoneValue(cue, late, INTERMEDIATE)).toBeGreaterThan(0);
+  });
+
+  it('starts stun spin decay at the end of the straight slide', () => {
+    const g = geometry(30);
+    const power = 60;
+    const hit = shots.hitDistance(g, 'stun', power);
+    const state = shots.caromSpin(g, 'stun', 0.25, hit)!;
+    // At roll a sliding ball retains 5/7 of its initial tangent speed.
+    expect(state.rollingStart).toBeCloseTo(hit * (5 / 7 * Math.sin(g.cut)) ** 2, 9);
+    expect(state.rollingStart).toBeLessThan(power);
   });
 
   it('scales the slide curve for every distance-error sample', () => {
@@ -132,10 +186,15 @@ describe('physical shot constraints', () => {
 
   it('charges the energy lost at the actual rail contact', () => {
     const first = vec(25, 25), rail = vec(25, MIN_Y), end = vec(25, 20);
-    const path = [first, rail, end];
-    const expected = dist(first, rail) + dist(rail, end) / shots.CUSHION_RESTITUTION ** 2;
-    expect(shots.pathPowerTravel(path, vec(0, -1))).toBeCloseTo(expected, 6);
-    const g = geometry(30), travel = dist(first, rail) + dist(rail, end);
+    const dir = vec(0, -1);
+    const travel = dist(first, rail) + dist(rail, end);
+    const retained = rebound(dir, 'y', 1, 0).speed ** 2;
+    const expected = dist(first, rail) + dist(rail, end) / retained;
+    const route = shots.tracePath(first, dir, travel, []);
+    expect(route.outcome).toBe('ok');
+    expect(route.powerTravel).toBeCloseTo(expected, 6);
+    expect(dist(route.end, end)).toBeLessThan(1e-9);
+    const g = geometry(30);
     expect(routeEase(g, 'follow', 0, travel, 1, dist(first, rail), INTERMEDIATE, expected))
       .toBeLessThan(routeEase(g, 'follow', 0, travel, 1, dist(first, rail), INTERMEDIATE, travel));
   });
@@ -150,14 +209,21 @@ describe('physical shot constraints', () => {
   });
 
   it('charges an immediate rebound when starting against a cushion', () => {
-    const dir = vec(0, -1);
-    const tr = shots.tracePath(vec(25, MIN_Y), dir, 10, []);
-    const power = 10 / shots.CUSHION_RESTITUTION ** 2;
-    expect(tr.rails).toBe(1);
-    expect(shots.pathPowerTravel(tr.points, dir)).toBeCloseTo(power, 6);
-    const g = geometry(0);
-    const [step] = walkExit(tr.points, 1, 0, g, 'follow', 0, INTERMEDIATE, 10, false);
-    expect(step.ease).toBeCloseTo(routeEase(g, 'follow', 0, 10, 1, 0, INTERMEDIATE, power), 6);
+    const contact = vec(MIN_X, 25), corner = pocketById('TL');
+    const object = add(contact, scale(norm(sub(corner.target, contact)), 2 * BALL_R));
+    const g = shots.shotGeometry(vec(11, 15), object, corner)!;
+    const locus = shots.caromLocus(g, 'stun')!;
+    const power = 50;
+    const [step] = walkExit(g, 'stun', 0, [], INTERMEDIATE, power, 100, locus, exitLine(g, locus, [], 100));
+    expect(step.rails).toBe(1);
+    expect(step.travel).toBeCloseTo(power * rebound(locus.dir, 'x', 1, 0).speed ** 2, 6);
+    expect(step.ease).toBeCloseTo(routeEase(g, 'stun', 0, step.travel, 1, 0, INTERMEDIATE, power), 6);
+
+    const route = shots.traceShot(g, 'stun', step.travel, []);
+    expect(route.outcome).toBe('ok');
+    expect(route.firstRail).toBe(0);
+    expect(route.powerTravel).toBeCloseTo(power, 6);
+    expect(dist(route.end, step.point)).toBeLessThan(1e-9);
   });
 
   it('uses the same straight approximation for the near-straight locus and trace', () => {

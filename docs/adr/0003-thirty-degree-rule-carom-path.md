@@ -58,3 +58,16 @@ leave. For a moving cue ball, a firmer impact changes the travel, so
 the solver must check the new path. Both draw and follow now use the
 slide arc and rolling distance to price the hit. This supersedes the
 legacy draw pricing described above.
+
+## Amendment for [#51](https://github.com/frendsick/pool-pattern-solver/issues/51)
+
+A cushion interrupts the slide. Use the local direction and remaining
+roll-out energy at contact, then apply the [cushion impulse](./0007-sidespin-as-orthogonal-control-axis.md).
+This replaces the mirrored continuation of the parabola. The approximation
+assumes a rolling arrival. An early contact during a strong draw or follow
+can still need a separate model of the horizontal spin at the rail.
+
+The landing locus remains a straight ray until the first cushion.
+After that, different speeds can reach different rails. Route search and
+onward control trace each sampled power and reuse collisions that occur
+before the first rebound.

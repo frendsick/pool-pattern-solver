@@ -85,13 +85,16 @@ at the required speed. A stop requires a straight hit. Follow and draw start on 
 The required hit and minimum pot pace use the same slide-to-roll energy model
 for both balls.
 
-Cushion routes use mirror rebound with a calibrated sidespin adjustment.
-Cushion losses increase the required hit according to the normal component at
-each contact. `traceShot` resolves that hit with the initial curve length.
-Sidespin changes the remaining curve at the cushion and decays per contact.
-The rebound angle and spin decay remain planar approximations. They omit
-rail-induced spin, detailed cushion friction, squirt, swerve, and systematic
-object-ball throw. Their constants require calibration for a particular table.
+The cushion sees the speed and sidespin left after the approach, collision
+and cloth travel. Friction can add sidespin even on a natural Route. Each
+rebound changes the direction, speed and spin for the next leg. A fuller
+hit can leave less speed for the same amount of spin. A fixed adjustment
+to the mirror angle missed that difference.
+
+The planar model assumes rolling arrival at a cushion. For an early rail
+during a slide it uses the local direction and remaining roll-out energy.
+It omits squirt, swerve and systematic object-ball throw. See the
+[reference comparisons](./physics-benchmark.md) for limits on accuracy.
 
 A scratch requires reaching a cushion opening. The scratch capture disk alone
 does not make the adjacent cloth unplayable. Invalid contact positions and
@@ -169,13 +172,14 @@ inline separately:
   reliability x draw rail-room x rail-route x hit-power x pot-pace adjustment,
   zero outside the achievable impact range or below pot pace. Used by the route search (route.ts)
   and the gate (zone.ts onwardControl).
-- `walkExit`: walks a traced exit path off the ghost as a generator, yielding
-  one priced step per `step` inches. It shares `exitEase` with `routeEase`.
-  Each exit reuses its aim distribution, pocket geometry, stroke reliability,
-  and power conversion across travel samples. The route search collects all
-  steps, while the gate reduces to a running max with early stop. Both share the
-  locus walk. The exact-curve walk (route.ts exactCurveSamples) still retraces per
-  travel and shares `exitEase` across those samples.
+- `walkExit` samples stroke power between minimum pot pace and the player's
+  limit. The Route search and onward control share these priced landings.
+  `exitLine` bounds the clear part of the landing locus. A clear slide
+  lets the trace start at the rolling segment. If the slide can reach an
+  obstacle or cushion, the trace starts at the ghost. After a cushion,
+  `walkExit` adjusts the power step for energy loss. A blocked sample can
+  split an interval even when a firmer stroke clears the obstacle. At a
+  given power, a collision before the first rail rules out all spin settings.
 
 ### Table And Pocket Geometry
 
@@ -226,8 +230,20 @@ parameters, separate from physical mouth width.
   or wins final-ball selection. `PlannedShot.stroke` carries the launch
   speed and tip height. Playback timing remains kinematic.
 
-In [src/shots.ts](../src/shots.ts), these parameters define the idealized cue-ball physics used by both route
-search and zone onward-control checks:
+[src/cushion.ts](../src/cushion.ts) owns the rebound calculation.
+
+- `NOSE_RISE` and `NOSE_REACH` locate contact above the equator.
+  `RESTITUTION` sets the normal impulse. `CUSHION_FRICTION` limits the
+  impulse that opposes slip along and down the cushion.
+- `rebound` returns the rolling direction, remaining sidespin and speed
+  after the short slide. The equivalent speed includes the slide distance.
+  The benchmark also uses the immediate state at separation.
+- `SPIN_FRICTION` sets the rate of spin loss. `decaySpin` uses elapsed
+  cloth time inferred from speed changes. `spinApproach` in
+  [src/stroke.ts](../src/stroke.ts) supplies launch sidespin and the
+  approach time for `caromSpin` in [src/shots.ts](../src/shots.ts).
+
+[src/shots.ts](../src/shots.ts) defines the carom and traces each Route.
 
 - `ShotType` and `MOVING_SHOTS` define the vertical actions at contact.
   `contactRoll` maps each action to the target spin used by the approach
@@ -253,19 +269,15 @@ search and zone onward-control checks:
   one slide-to-roll energy calculation for cue motion, the pot-pace minimum,
   required impact energy, and object-ball roll-out.
 - `isStraight`: shared eligibility for a stationary stop in routes and zones.
-- `CUSHION_RESTITUTION`, `cushionRetention`, and `pathPowerTravel`: normal
-  cushion losses and the input energy needed to cover a geometric path.
-  The power calculation includes the incoming direction to price an immediate
-  rebound from a starting position against a cushion.
-- `CUSHION_SPIN_RETENTION`: modeled sidespin left after each cushion.
-- `traceShot`: resolves the curve scale with cushion energy losses. Routes
-  that cannot converge are invalid. Used for selected routes and landing
-  error samples.
-- `tracePath`: rebound, collision, scratch, and rail-count semantics. Its
-  options object owns `maxRails`, optional curved carom geometry, and
-  `sidespin`. The rail limit has a distinct outcome. Pocket disks identify
-  openings at the cushion boundary. Sidespin rotates the remaining curve and
-  rolling direction together, then decays before the next contact.
+- `traceShotAtPower` scales the slide to the available energy and passes
+  the remaining sidespin to `tracePathAtPower`. The latter handles ball
+  contact, cushion openings, rebounds and the rail limit. Its spin input
+  is signed surface speed in metres per second.
+- `tracePath` and `traceShot` solve for the energy needed to travel a
+  requested distance. `traceShot` recomputes the slide and spin at each
+  trial power. If a trial hits a ball or pocket, it can solve the distance
+  with uninterrupted rails and then check the resulting stroke against
+  all obstacles and pockets. A failed solve cannot supply a landing.
 
 When adding a shot type or sidespin amount, update the cue-ball model,
 skill-profile pricing, route generation, explanation text, docs, and tests
@@ -314,6 +326,8 @@ shot and what window is drawn:
   drawn, so a ball cutting clean across shows just the played side, and stray
   islands fall away.
 - `cachedOnwardControl`: memoization quantization for onward-control values.
+  Full search groups nearby cuts and approach distances to limit the cost
+  of tracing each power. This can smooth narrow differences in the gate.
   Screening uses coarser angle and distance bins and estimates onward control
   from natural exits. Full search compares every modeled spin amount.
   Exact straight shots have a separate key so nearby cuts cannot inherit stop
@@ -373,13 +387,13 @@ These parameters control route enumeration, candidate pruning, scratch risk,
 and position expectation:
 
 - `MAX_ROUTE`: maximum cue-ball travel explored for a route.
-- `WALK_STEP`: sampling interval along route paths.
+- `WALK_STEP` sets the target spacing of landings in the full search.
 - `SearchMode` in [src/zone.ts](../src/zone.ts) selects the search pass.
   The first screening pass uses natural Routes. The optional second pass
   also checks moderate spin in both directions for the current Route.
   Both use `SCREEN_WALK_STEP` for coarse landing proposals and skip the
   window peak scan. Full search keeps the exact curved-route samples.
-  The exact walk ends when even a rail-free path requires the maximum hit.
+  The scan stops at the travel limit or the maximum achievable stroke.
   Selected landings and uncertainty samples still use `traceShot` in every
   pass. Screening scores are ordering hints, never accepted puzzle scores.
 - `ZONE_VMIN`: minimum effective value while identifying usable path runs.
@@ -409,7 +423,8 @@ and position expectation:
   simple-route comparison for redundant rail-follow, and route ease.
   `intervalBar` takes the lower value of each adjacent pair and sets
   the relative bar from the best pair. A lone speed cannot form an
-  interval. Excluded samples break the pair. A stop needs no interval.
+  interval. Excluded samples and non-increasing travel break the pair.
+  A stop needs no interval.
   A higher peak with spin can raise the strict bar for spin Routes only.
   Natural Routes keep their original bar until landing uncertainty is priced.
 - `expectedNextPot`: landing-spread quadrature used for final position value.
@@ -560,10 +575,10 @@ but they affect how users reach and inspect solver decisions:
   already traced, never a separate physics sim. Two phases cover the cue approach
   (`cuePos → ghost`), then the concurrent object-ball-to-pocket roll and the cue
   carom along the shot's `path` to `landing`. Motion is one rolling-friction
-  deceleration constant `DECEL`. Each phase's start speed comes from an existing
-  solver quantity: `hitDistance` (approach hit power, floored by `HIT_FLOOR`)
-  and path length (cue carom). Cushion energy from `pathPowerTravel` contributes
-  to the approach hit. The object ball's launch speed follows the **90°
+  deceleration constant `DECEL`. Playback uses `contactAt` on the selected stroke for
+  approach timing, with a minimum hit of `HIT_FLOOR`. The full carom path
+  length determines the cue ball's speed after contact. The object ball's
+  launch speed follows the **90°
   rule** (`vContact·cos(cut)`, Alciatore): at impact it takes the impact-line
   share of the cue's speed, so a fuller hit sends it off faster. This is what
   keeps a near-straight follow from letting the caroming cue overtake the ball
@@ -572,13 +587,10 @@ but they affect how users reach and inspect solver decisions:
   distance and hit power. Two motion invariants live in `playback.ts`: `covered`
   freezes the kinematic parabola at the rest-instant `v0/DECEL` (past it the
   parabola turns down and would walk a stopped ball backward, which caused an
-  earlier "cue drifts back" artifact), and the cue rests on `landing` (the next
-  shot's cue position) with the carom walk clamped to the path point nearest it
-  (`nearestArc`), so a stop shot whose traced path overshoots its landing by
-  `minCueTravel` stays put instead of creeping forward then snapping back.
-  `DECEL` is a render-side timing fake tuned by feel, not a
-  solver-known velocity, and it never moves a ball off the traced path. The
-  module is pure (no DOM, no `requestAnimationFrame`): [src/main.ts](../src/main.ts)
+  earlier "cue drifts back" artifact). A moving shot follows the entire
+  path, even if it crosses its landing before the final rebound. A stop
+  stays at the ghost and skips the short path used to price scratch risk.
+  `DECEL` affects timing only. [src/main.ts](../src/main.ts)
   owns the rAF loop, rebuilds a bare Scene (planning overlays suppressed) at each
   frame's positions, and plays once. On completion it auto-advances one step to
   the next shot's static planning diagram (overlays restored) and waits for

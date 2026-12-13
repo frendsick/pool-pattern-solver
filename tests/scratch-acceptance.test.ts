@@ -1,52 +1,64 @@
-// Scratch risk is direction-aware (2026-06-12 round 12, seed 663545194):
-// a route that rebounds off the cushion just beside a pocket mouth is NOT
-// skimming it — the jaws only funnel a ball arriving within the pocket's
-// acceptance cone; beyond it the ball meets cushion-backed facings and stays
-// on the table. The old distance-only pocketRisk shaved ~10% off the
-// player's preferred ball-in-hand follow (bottom rail, rebounding up the
-// 8's shot line, long in the window) and let a left-rail follow that merely
-// CROSSES the window win instead.
-
 import { describe, it, expect } from 'vitest';
-import { vec } from '../src/geometry';
-import { Layout, MIN_Y } from '../src/table';
+import { distPointSegment, vec } from '../src/geometry';
+import { pocketRisk } from '../src/route';
+import { shotGeometry, strokeForRoute, traceShot } from '../src/shots';
 import { INTERMEDIATE } from '../src/skill';
 import { solve } from '../src/solver';
+import { type Layout, MIN_Y, pocketById } from '../src/table';
+import { zoneBar, zoneValue } from '../src/zone';
 
-describe('golden: bottom-rail follow into the line (2026-06-12 round 12)', () => {
-  // 7 near the left rail (BL corner pot), 8 and 9 down-table right. Ball in
-  // hand: the player spots the cue ball up-LEFT of the 7 so the natural
-  // follow drops to the bottom rail and rebounds up the 8's shot line —
-  // the rebound passes half a diamond from the bottom-side pocket at ~48
-  // deg to its facing, which is safe, not a scratch risk.
-  it('plays the follow off the bottom rail, coming into the line', () => {
-    const layout: Layout = {
-      seed: 0,
-      balls: [
-        { num: 7, pos: vec(8.4, 28.7) },
-        { num: 8, pos: vec(75.1, 32.1) },
-        { num: 9, pos: vec(83.0, 15.7) },
-      ],
-    };
+describe('golden: follow into position for the 8 (seed 663545194)', () => {
+  const layout: Layout = {
+    seed: 0,
+    balls: [
+      { num: 7, pos: vec(8.4, 28.7) },
+      { num: 8, pos: vec(75.1, 32.1) },
+      { num: 9, pos: vec(83.0, 15.7) },
+    ],
+  };
+  const obstacles = layout.balls.slice(1).map(b => b.pos);
+
+  it('only penalizes an approach inside the side pocket acceptance cone', () => {
+    // The original round-12 follow (8a37b81) passes closest to the bottom
+    // side pocket on the outgoing leg. Keep that distance for a head-on approach.
+    const bottom = vec(42.13, MIN_Y);
+    const leave = vec(57, 14.82);
+    const pocket = pocketById('BS').captureCenter;
+    const clearance = distPointSegment(pocket, bottom, leave);
+    expect(pocketRisk([vec(11.23, 29.58), bottom, leave])).toBe(1);
+    expect(pocketRisk([vec(pocket.x, 15), vec(pocket.x, clearance)])).toBeLessThan(1);
+  });
+
+  it('requires more than the available power for the former two-rail follow', () => {
+    // Ball in Hand placement for the 83.5-inch follow in ac17d41.
+    const g = shotGeometry(vec(12.5924, 38.004), layout.balls[0].pos, pocketById('BL'))!;
+    const trace = traceShot(g, 'follow', 83.5, obstacles);
+    expect(trace).toMatchObject({ outcome: 'ok', rails: 2 });
+    expect(strokeForRoute(g, 'follow', 0, trace.powerTravel, Infinity)).not.toBeNull();
+    expect(strokeForRoute(g, 'follow', 0, trace.powerTravel, INTERMEDIATE.hitMax)).toBeNull();
+  });
+
+  it('leaves a small cut on the 8 with room for speed error', () => {
     const pattern = solve(layout, INTERMEDIATE);
     expect(pattern).not.toBeNull();
-    const first = pattern!.shots[0];
+    const [first, eight] = pattern!.shots;
     expect(first.type).toBe('follow');
     expect(first.rails).toBeGreaterThanOrEqual(1);
     expect(first.rails).toBeLessThanOrEqual(2);
-    // cue spotted near the left side, above the 7 — not far up-table right
     expect(first.cuePos.x).toBeLessThan(15);
     expect(first.cuePos.y).toBeGreaterThan(layout.balls[0].pos.y);
-    // the route uses the BOTTOM rail, short of the side pocket
-    const railPt = first.path!.reduce((a, b) => (b.y < a.y ? b : a));
-    expect(railPt.y).toBeLessThan(MIN_Y + 0.5);
-    expect(railPt.x).toBeGreaterThan(35);
-    expect(railPt.x).toBeLessThan(48);
-    // and the rebound runs ALONG the 8's shot line, not across the window
-    expect(first.entryDeg).not.toBeNull();
-    expect(first.entryDeg!).toBeLessThanOrEqual(20);
-    // Bar re-priced 0.85 -> 0.82 when throwSigma went 0.012 -> 0.02 (round 16,
-    // mid-range pot honesty): same plan, every distant next-pot reads lower.
-    expect(first.eNext!).toBeGreaterThan(0.82);
+    expect(pocketRisk(first.path!)).toBe(1);
+    expect(eight.cutDeg).toBeLessThan(10);
+    expect(eight.potProb).toBeGreaterThan(0.9);
+
+    // Check both sides of the leave even when the path crosses the shot line.
+    const g = shotGeometry(first.cuePos, first.ball.pos, first.pocket)!;
+    const bar = zoneBar(first.zone!, INTERMEDIATE, 0, first.windowRef!);
+    for (let delta = -8; delta <= 8; delta++) {
+      const trace = traceShot(g, first.type!, first.travel + delta, obstacles, { sidespin: first.sidespin });
+      expect(trace.outcome).toBe('ok');
+      expect(strokeForRoute(g, first.type!, first.sidespin, trace.powerTravel, INTERMEDIATE.hitMax)).not.toBeNull();
+      expect(zoneValue(trace.end, first.zone!, INTERMEDIATE)).toBeGreaterThanOrEqual(bar);
+    }
   });
 });

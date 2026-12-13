@@ -7,7 +7,6 @@ import {
   sub,
   scale,
   dot,
-  cross,
   norm,
   len,
   dist,
@@ -16,8 +15,9 @@ import {
   segmentClearsCircle,
   angleBetween,
 } from './geometry';
-import { minimumContactHit, SLIDE_ROLL_RATIO, strokeForContact } from './stroke';
-import { BALL_R, TABLE_W, TABLE_H, MIN_X, MAX_X, MIN_Y, MAX_Y, POCKETS, Pocket, onTable } from './table';
+import { decaySpin, rebound } from './cushion';
+import { minimumContactHit, rollingEnergy, rollingSpeed, SLIDE_ROLL_RATIO, spinApproach, strokeForContact } from './stroke';
+import { BALL_R, MIN_X, MAX_X, MIN_Y, MAX_Y, POCKETS, Pocket, onTable } from './table';
 
 export { SLIDE_ROLL_RATIO };
 
@@ -224,18 +224,25 @@ export interface CaromLocus {
   dir: Vec;
   /** Straight-line distance covered per unit of path travel (≲ 1). */
   eta: number;
+  /** Slide end and length per inch of free travel. */
+  slide: Vec;
+  arc: number;
+  rollingDir: Vec;
 }
 
 /**
  * Before cushions, landings at all energies lie on one ray from the ghost.
- * Folding this locus at rails approximates the landings. Cushion losses
- * change the slide length, so selected routes need exact validation.
+ * After a cushion the slide length and rebound depend on power, so each
+ * landing needs its own trace.
  */
 export function caromLocus(g: ShotGeometry, type: ShotType): CaromLocus | null {
   const dir = departureDir(g, type);
   if (!dir) return null;
   const u = Math.sin(g.cut) < 0.03 ? null : caromUnit(g, type);
-  return u ? { dir: u.locusDir, eta: u.eta } : { dir, eta: 1 };
+  if (!u) return { dir, eta: 1, slide: { x: 0, y: 0 }, arc: 0, rollingDir: dir };
+  const total = u.arc + u.roll;
+  return { dir: u.locusDir, eta: u.eta, slide: scale(u.pts[u.pts.length - 1], 1 / total),
+    arc: u.arc / total, rollingDir: dir };
 }
 
 /** Post-contact path distance per inch of impact roll-out energy, without rails. */
@@ -270,6 +277,7 @@ export function shotPower(g: ShotGeometry, type: ShotType) {
   const share = cueDistanceShare(g, type);
   const cos2 = Math.cos(g.cut) ** 2;
   return {
+    share,
     minTravel: share * minimum,
     hitDistance: (travel: number) => type === 'stop' ? minimum
       : Math.max(minimum, travel / Math.max(share, 1e-12)),
@@ -309,103 +317,57 @@ export interface TraceResult {
   travelled: number;
 }
 
-function reflect(dir: Vec, wall: 'x' | 'y'): Vec {
-  return wall === 'x' ? { x: -dir.x, y: dir.y } : { x: dir.x, y: -dir.y };
-}
-
-const LONG_RAIL_DIAMOND = TABLE_W / 8;
-const SHORT_RAIL_DIAMOND = TABLE_H / 4;
-/** Effective normal-speed retention. Calibrate for the actual cushions. */
-export const CUSHION_RESTITUTION = 0.82;
-/** Remaining modeled sidespin after each cushion contact. */
-export const CUSHION_SPIN_RETENTION = 0.5;
-
-/** Fraction of translational energy retained at this cushion contact. */
-export function cushionRetention(dir: Vec, contact: Vec): number {
-  const normal = Math.abs(contact.x - MIN_X) < 1e-6 || Math.abs(contact.x - MAX_X) < 1e-6
-    ? dir.x : dir.y;
-  return 1 - (1 - CUSHION_RESTITUTION ** 2) * normal ** 2;
-}
-
-/** Free-cloth travel needed for a path. initialDir also prices a rebound at its origin. */
-export function pathPowerTravel(points: Vec[], initialDir: Vec): number {
-  let power = 0;
-  let retention = 1;
-  for (let i = 1; i < points.length; i++) {
-    const d = sub(points[i], points[i - 1]);
-    const length = len(d);
-    power += length / retention;
-    const p = points[i];
-    const incoming = length > 1e-9 ? scale(d, 1 / length) : i === 1 ? norm(initialDir) : null;
-    if (incoming && (Math.abs(p.x - MIN_X) < 1e-6 || Math.abs(p.x - MAX_X) < 1e-6 ||
-      Math.abs(p.y - MIN_Y) < 1e-6 || Math.abs(p.y - MAX_Y) < 1e-6)) {
-      retention *= cushionRetention(incoming, p);
-    }
-  }
-  return power;
-}
-
-function rebound(dir: Vec, wall: 'x' | 'y', sidespin: number): Vec {
-  const mirrored = reflect(dir, wall);
-  if (sidespin === 0) return mirrored;
-  // ponytail: calibrated rebound angle, use coupled cushion friction for measured spin response.
-  const tangent = wall === 'x' ? { x: 0, y: 1 } : { x: 1, y: 0 };
-  const rightOfTravel = rotate(dir, -Math.PI / 2);
-  const tangentPush = dot(rightOfTravel, tangent) * sidespin;
-  const normalSpeed = Math.abs(wall === 'x' ? dir.x : dir.y);
-  const crossTable = wall === 'x' ? MAX_X - MIN_X : MAX_Y - MIN_Y;
-  const oneDiamond = wall === 'x' ? SHORT_RAIL_DIAMOND : LONG_RAIL_DIAMOND;
-  const tangentShift = 2 * oneDiamond * tangentPush * normalSpeed;
-  const towardTangent = Math.sign(cross(mirrored, tangent)) || 1;
-  return norm(rotate(mirrored, towardTangent * Math.atan(tangentShift / crossTable)));
-}
-
 export interface TraceOptions {
   maxRails?: number;
   curve?: CaromCurve;
+  /** Initial Rω/v for a rolling ball. Shot traces derive Rω from the stroke. */
   sidespin?: Sidespin;
 }
 
-/**
- * Trace the cue ball from `start` for `totalDist` inches of path, reflecting
- * off cushions. With a `curve`, the ball first follows the slide-phase
- * polyline (the tangent-line parabola of the 30-degree rule), then runs
- * straight along `dir0` — the carom line the curve feeds into. Stops early on
- * contact with an obstacle ball ('ball') or a pocket mouth ('scratch').
- */
-export function tracePath(
+interface PowerTrace extends TraceResult {
+  powerTravel: number;
+  curve?: CaromCurve;
+  /** Product of cushion energy ratios, used to estimate the next power step. */
+  retention: number;
+  firstRail: number | null;
+  dirAt: Vec;
+}
+
+/** Roll to rest from a known free-cloth energy. Spin is signed Rω in m/s. */
+export function tracePathAtPower(
   start: Vec,
   dir0: Vec,
-  totalDist: number,
+  powerTravel: number,
   obstacles: Vec[],
-  options: TraceOptions = {},
-): TraceResult {
-  const { maxRails = 4, curve, sidespin = 0 } = options;
-  let pos = { x: start.x, y: start.y };
-  let dir = norm(dir0);
-  // Slide-phase vertices still ahead (absolute); mirrored with dir on rebounds.
-  let pending: Vec[] = curve ? curve.offsets.map((o) => add(start, o)) : [];
-  let remaining = totalDist;
+  options: { maxRails?: number; curve?: CaromCurve; spin?: number; rollingStart?: number; sample?: boolean; closedPockets?: boolean } = {},
+): PowerTrace {
+  const { maxRails = 4, curve } = options;
+  let pos = start;
+  let dir = options.sample ? dir0 : norm(dir0);
+  let remaining = powerTravel;
+  let travelled = 0;
   let rails = 0;
-  let spin = sidespin as number;
-  const points: Vec[] = [{ x: pos.x, y: pos.y }];
-  if (!onTable(start) || !Number.isFinite(totalDist) || totalDist < 0 ||
-    !Number.isFinite(dir.x) || !Number.isFinite(dir.y) ||
-    (totalDist > 0 && dot(dir, dir) < 0.5)) {
-    return { points, end: pos, rails, outcome: 'invalid', travelled: 0 };
+  let spin = options.spin ?? 0;
+  let retention = 1;
+  let firstRail: number | null = null;
+  let rollingStart = options.rollingStart ?? powerTravel - (curve?.arc ?? 0);
+  let vertex = 0;
+  const points = options.sample ? [] : [start];
+  const finish = (outcome: TraceResult['outcome']): PowerTrace => ({
+    points, end: pos, rails, outcome, travelled, powerTravel, curve, retention, firstRail, dirAt: dir,
+  });
+  if (!onTable(start) || !Number.isFinite(powerTravel) || powerTravel < 0 ||
+    !Number.isFinite(dir.x + dir.y + spin) || (powerTravel > 0 && dot(dir, dir) < 0.5)) {
+    return finish('invalid');
   }
 
   while (remaining > 1e-6) {
-    // Current straight piece: to the next slide vertex, then along dir.
     let segDir = dir;
     let segLen = Infinity;
-    if (pending.length > 0) {
-      const to = sub(pending[0], pos);
+    if (curve && rails === 0 && vertex < curve.offsets.length) {
+      const to = sub(add(start, curve.offsets[vertex++]), pos);
       segLen = len(to);
-      if (segLen < 1e-9) {
-        pending.shift();
-        continue;
-      }
+      if (segLen < 1e-9) continue;
       segDir = scale(to, 1 / segLen);
     }
 
@@ -439,7 +401,7 @@ export function tracePath(
     // A capture disk locates a cushion opening. Cloth inside the disk is
     // playable until the ball actually reaches that opening.
     let tPocket = Infinity;
-    if (tWall <= horizon) {
+    if (tWall <= horizon && !options.closedPockets) {
       const contact = add(pos, scale(segDir, tWall));
       for (const p of POCKETS) {
         if (Math.abs(contact.x - p.captureCenter.x) > p.captureRadius ||
@@ -453,72 +415,113 @@ export function tracePath(
 
     const tStop = Math.min(horizon, tBall, tPocket);
     pos = add(pos, scale(segDir, tStop));
-    points.push({ x: pos.x, y: pos.y });
+    if (!options.sample) points.push(pos);
     remaining -= tStop;
-
-    if (tPocket <= tStop + 1e-9 && tPocket <= tBall) {
-      return { points, end: pos, rails, outcome: 'scratch', travelled: totalDist - remaining };
-    }
-    if (tBall <= tStop + 1e-9) {
-      return { points, end: pos, rails, outcome: 'ball', travelled: totalDist - remaining };
-    }
+    travelled += tStop;
+    if (tPocket <= tStop + 1e-9 && tPocket <= tBall) return finish('scratch');
+    if (tBall <= tStop + 1e-9) return finish('ball');
     if (remaining <= 1e-6) break;
 
     if (tWall <= tStop + 1e-9 && wall !== null) {
-      // Rotate the remaining slide and roll together at the cushion.
-      if (rails >= maxRails) {
-        return { points, end: pos, rails, outcome: 'rail-limit', travelled: totalDist - remaining };
-      }
-      rails += 1;
-      const w = wall;
-      const bounced = rebound(segDir, w, spin);
-      spin *= CUSHION_SPIN_RETENTION;
-      if (pending.length === 0) {
-        dir = bounced;
-        continue;
-      }
-      const wx = pos.x;
-      const wy = pos.y;
-      const mirrored = reflect(segDir, w);
-      const turn = Math.atan2(cross(mirrored, bounced), dot(mirrored, bounced));
-      pending = pending.map((p) => {
-        const reflected = w === 'x' ? { x: 2 * wx - p.x, y: p.y } : { x: p.x, y: 2 * wy - p.y };
-        return add(pos, rotate(sub(reflected, pos), turn));
-      });
-      dir = rotate(reflect(dir, w), turn);
-    } else if (pending.length > 0 && tStop >= segLen - 1e-9) {
-      pending.shift(); // reached a slide vertex
+      if (rails >= maxRails) return finish('rail-limit');
+      if (rails === 0) firstRail = travelled;
+      // At an early cushion use the local slide direction and the remaining
+      // roll-out energy. A full sliding impact would need both horizontal
+      // spin components if short approaches to a rail prove inaccurate.
+      const speed = rollingSpeed(remaining);
+      spin = decaySpin(spin, rollingSpeed(Math.max(remaining, rollingStart)), speed);
+      const bounce = rebound(segDir, wall, speed, spin);
+      const next = rollingEnergy(bounce.speed);
+      retention *= next / remaining;
+      remaining = next;
+      rollingStart = rollingEnergy(bounce.rollingSpeed);
+      dir = bounce.dir;
+      spin = bounce.spin;
+      rails++;
     }
   }
-
-  return { points, end: pos, rails, outcome: 'ok', travelled: totalDist };
+  return finish('ok');
 }
 
-/**
- * Trace a chosen geometric travel, accounting for the hit energy lost at rails.
- * More energy lengthens the initial slide, so resolve its scale with the path.
- * Unconverged paths are rejected. This remains a planar cushion approximation.
- */
-export function traceShot(
-  g: ShotGeometry, type: ShotType, travel: number, obstacles: Vec[],
-  options: { maxRails?: number; sidespin?: Sidespin; directionError?: number } = {},
-): TraceResult & { powerTravel: number; curve?: CaromCurve } {
+interface ShotOptions {
+  maxRails?: number;
+  sidespin?: Sidespin;
+  directionError?: number;
+  closedPockets?: boolean;
+}
+
+/** Use the actual launch offset and time on the cloth before the first cushion. */
+export function caromSpin(g: ShotGeometry, type: ShotType, sidespin: Sidespin, hit: number) {
+  if (!sidespin || type === 'stop') return undefined;
+  const roll = contactRoll(type);
+  const { spin, loss } = spinApproach(g.dCueGhost, hit, roll, sidespin);
+  // The object-ball impulse removes normal speed without consuming sidespin.
+  // The carom slide lasts 2/7 of the initial slip speed divided by slide friction.
+  const slip = Math.hypot((1 - roll) * Math.sin(g.cut), roll * Math.cos(g.cut));
+  // Stun and near-straight shots omit the slide polyline. Count the
+  // slide time once, then start rolling decay at the actual transition.
+  const unit = caromUnit(g, type);
+  const rollingStart = hit * (unit ? 2 * SLIDE_ROLL_RATIO * unit.roll : (5 / 7 * Math.sin(g.cut)) ** 2);
+  return { spin: decaySpin(spin, loss + 2 / 7 * slip * rollingSpeed(hit) * SLIDE_ROLL_RATIO, 0),
+    rollingStart };
+}
+
+export function traceShotAtPower(
+  g: ShotGeometry, type: ShotType, powerTravel: number, obstacles: Vec[], options: ShotOptions = {},
+): PowerTrace {
   const error = options.directionError ?? 0;
-  const dir = rotate(departureDir(g, type) ?? g.aim, error);
-  let powerTravel = travel;
-  for (let i = 0; ; i++) {
-    const base = caromCurve(g, type, powerTravel);
-    const curve = base ? {
-      offsets: base.offsets.map(p => rotate(p, error)), arc: base.arc,
-    } : undefined;
-    const trace = tracePath(g.ghost, dir, travel, obstacles, { ...options, curve });
-    const required = pathPowerTravel(trace.points, curve?.offsets[0] ?? dir);
-    if (!base || trace.outcome !== 'ok' || Math.abs(required - powerTravel) < 0.01) {
-      return { ...trace, powerTravel: required, curve };
+  const dir = departureDir(g, type) ?? g.aim;
+  const base = caromCurve(g, type, powerTravel);
+  const curve = base && error ? {
+    offsets: base.offsets.map(p => rotate(p, error)), arc: base.arc,
+  } : base ?? undefined;
+  const state = options.sidespin ? caromSpin(g, type, options.sidespin, hitDistance(g, type, powerTravel)) : undefined;
+  return tracePathAtPower(g.ghost, error ? rotate(dir, error) : dir, powerTravel, obstacles,
+    { maxRails: options.maxRails, curve, spin: state?.spin, rollingStart: state?.rollingStart,
+      closedPockets: options.closedPockets });
+}
+
+// Distance is the player's target. Each cushion changes the fraction of an
+// extra inch of input energy that reaches the final leg. Retrace after each
+// correction because the rebound angle and slide length can change as well.
+function atTravel(travel: number, trace: (power: number) => PowerTrace): PowerTrace {
+  let tr = trace(travel);
+  let previous: PowerTrace | undefined;
+  for (let i = 0; tr.outcome === 'ok'; i++) {
+    const delta = travel - tr.travelled;
+    if (Math.abs(delta) < 0.001) break;
+    if (i === 10) return { ...tr, outcome: 'invalid' };
+    // Spin can make travel more sensitive to power than the cushion
+    // energy ratio suggests. Use the measured slope even when a step crosses a rail.
+    let slope = tr.retention;
+    if (previous) {
+      const rate = (tr.travelled - previous.travelled) / (tr.powerTravel - previous.powerTravel);
+      if (rate > 0) slope = rate;
     }
-    if (i === 7) return { ...trace, outcome: 'invalid', powerTravel: required, curve };
-    powerTravel = required;
+    previous = tr;
+    tr = trace(tr.powerTravel + delta / slope);
   }
+  return tr;
+}
+
+export function tracePath(
+  start: Vec, dir: Vec, travel: number, obstacles: Vec[], options: TraceOptions = {},
+): PowerTrace {
+  return atTravel(travel, power => tracePathAtPower(start, dir, power, obstacles, {
+    maxRails: options.maxRails, curve: options.curve, spin: (options.sidespin ?? 0) * rollingSpeed(power),
+  }));
+}
+
+export function traceShot(
+  g: ShotGeometry, type: ShotType, travel: number, obstacles: Vec[], options: ShotOptions = {},
+): PowerTrace {
+  const tr = atTravel(travel, power => traceShotAtPower(g, type, power, obstacles, options));
+  if (tr.outcome !== 'ball' && tr.outcome !== 'scratch') return tr;
+  // A trial can hit a ball or pocket which a different slide length clears.
+  // Solve the distance with uninterrupted rails, then validate the real stroke.
+  const open = atTravel(travel, power => traceShotAtPower(g, type, power, [],
+    { ...options, closedPockets: true }));
+  return open.outcome === 'ok' ? traceShotAtPower(g, type, open.powerTravel, obstacles, options) : tr;
 }
 
 /** True if the object ball has an unobstructed straight path to the pocket. */

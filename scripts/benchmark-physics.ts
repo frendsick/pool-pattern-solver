@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { type TraceResult } from '../src/shots';
 import { dist, type Vec } from '../src/geometry';
-import { angleDelta, banks, consequence, measured, pockets, rebounds, shots,
+import { angleDelta, banks, consequence, cushionDeltas, measured, pockets, rebounds, shots,
   type Reference } from './physics-cases';
 
 const routes = shots();
@@ -23,29 +23,34 @@ function rest(a: { trace: TraceResult }, ref: Reference) {
   return ref.pots.cue || a.trace.outcome !== 'ok' ? '-' : dist(a.trace.end, ref.end).toFixed(1);
 }
 
-function rails({ sequence, actual, angles }: ReturnType<typeof rebounds>) {
-  return `${sequence || '-'}/${actual || '-'} ${angles.map(a => a.toFixed(1)).join(',')}`;
+function rails({ sequence, actual, angles, chords }: ReturnType<typeof rebounds>) {
+  const format = (values: number[]) => values.map(a => a.toFixed(1)).join(',') || '-';
+  return `${sequence || '-'}/${actual || '-'} ${format(angles)} / ${format(chords)}`;
 }
 
 console.log('Solver minus pooltool. Speeds in m/s, angles in degrees, rest error in inches.');
+console.log('Rail angle deltas compare each traced leg with the immediate rebound / chord to the next cushion or rest.');
 console.log('Shot | side / tip limit | height/R | launch | impact | impact roll | impact speed delta | roll delta | departure | separation speed delta | rails and rebound deltas | rest | 8 | consequence');
 for (const c of routes) {
   const ref = results.shift()!;
   const departure = ref.departure!;
-  console.log([c.name, c.impact.spin, c.stroke.height.toFixed(3), c.launch.speed.toFixed(3),
+  const label = c.plan ? `plan ${c.name} (${c.plan.type})` : c.name;
+  console.log([label, c.impact.spin, c.stroke.height.toFixed(3), c.launch.speed.toFixed(3),
     c.impact.speed.toFixed(3), c.impact.roll.toFixed(3),
     (c.impact.speed - ref.contact!.speed).toFixed(5), (c.impact.roll - ref.contact!.roll).toFixed(5),
     angleDelta(c.tangent, departure).toFixed(1),
     (c.separation - departure.speed).toFixed(3), rails(rebounds(c.trace, ref)), rest(c, ref),
     c.pocket + '/' + (ref.pots.eight ?? 'miss'), consequence(c, ref)].join(' | '));
-  if (c.plan && !ref.pots.cue) {
-    console.log(`  planned ${position(c.trace.end)}, pooltool ${position(ref.end)}`);
+  if ((c.plan || c.trace.rails) && !ref.pots.cue) {
+    console.log(`  predicted ${position(c.trace.end)}, pooltool ${position(ref.end)}`);
   }
 }
-console.log('\nRolling cue | spin | speed | rails and rebound deltas | rest');
+console.log('\nRolling cue | spin | speed | rails and rebound deltas | rest | speed and Rω deltas at pooltool incidence (m/s)');
 for (const c of paths) {
   const ref = results.shift()!;
-  console.log(['two rails', c.impact.spin, c.impact.speed.toFixed(3), rails(rebounds(c.trace, ref)), rest(c, ref)].join(' | '));
+  const impulses = cushionDeltas(ref).map(d => `${d.side} ${d.speed.toFixed(3)}/${d.spin.toFixed(3)}`);
+  console.log(['two rails', c.impact.spin, c.impact.speed.toFixed(3), rails(rebounds(c.trace, ref)),
+    rest(c, ref), impulses.join(', ')].join(' | '));
 }
 console.log('\nSide offset (in) | speed | solver | pooltool | rest');
 for (const c of approaches) {

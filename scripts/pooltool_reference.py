@@ -25,9 +25,10 @@ def position(rvw):
     return {"x": y / INCH, "y": 50 - x / INCH}
 
 
-def velocity(event):
-    vx, vy, _ = event.get_ball("cue", initial=False).state.rvw[1]
-    return {"x": vy, "y": -vx, "speed": hypot(vx, vy)}
+def velocity(event, initial=False):
+    cue = event.get_ball("cue", initial=initial)
+    vx, vy, _ = cue.state.rvw[1]
+    return {"x": vy, "y": -vx, "speed": hypot(vx, vy), "spin": cue.params.R * cue.state.rvw[2, 2]}
 
 
 def simulate(case):
@@ -72,7 +73,7 @@ def simulate(case):
                 departure = velocity(event)
         if "cue" in event.ids and kind in ("ball_linear_cushion", "ball_circular_cushion"):
             rvw = event.get_ball("cue", initial=False).state.rvw
-            contacts.append(dict(position(rvw), outgoing=velocity(event)))
+            contacts.append(dict(position(rvw), incoming=velocity(event, initial=True), outgoing=velocity(event)))
     if "eight" in case and departure is None:
         raise RuntimeError("No cue to 8 contact")
     return dict(contact=contact, departure=departure, contacts=contacts, pots=pots, disturbed=disturbed,

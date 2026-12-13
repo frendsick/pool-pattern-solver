@@ -27,6 +27,7 @@ import {
   sidespinReliability,
   routeEase,
   walkExit,
+  exitLine,
 } from './skill';
 
 /**
@@ -231,9 +232,6 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
     best = sat(v) * routeEase(g, 'stop', 0, 0, 0, null, skill);
   }
   for (const type of MOVING_SHOTS) {
-    // Exit landings walked along the landing locus (caromLocus): the carom
-    // path's tangent-line slide scales with travel, so every travel's landing
-    // sits on this one ray off the ghost.
     const locus = caromLocus(g, type);
     if (!locus) continue;
     const minTravel = minCueTravel(g, type);
@@ -245,32 +243,19 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
     const forced = Math.exp(-minTravel / skill.positionTravelScale);
     const cap = forced * routeReliability(type, g.dCueGhost, skill);
     if (cap <= best) continue; // cannot beat what another exit already offers
-    // Try the natural route first. A spin exit can only improve control
-    // after a cushion, and only up to its own execution ceiling.
+    const line = exitLine(g, locus, z.obstacles, CONTROL_RANGE);
     for (const sidespin of SIDESPINS) {
       const spinCap = cap * sidespinReliability(sidespin, g.dCueGhost, skill);
       if (spinCap <= best) continue;
-      const tr = tracePath(g.ghost, locus.dir, CONTROL_RANGE * locus.eta, z.obstacles, {
-        maxRails: 3, sidespin,
-      });
-      const firstSeg = tr.points.length > 2 ? dist(tr.points[0], tr.points[1]) : null;
-      let priced = false; // have we passed the pot-forced minimum travel yet?
       for (const st of walkExit(
-        tr.points, locus.eta, firstSeg, g, type, sidespin, skill, CONTROL_STEP, false,
+        g, type, sidespin, z.obstacles, skill, CONTROL_STEP, CONTROL_RANGE, locus, line, () => best / forced,
       )) {
-        if (st.ease <= 0) {
-          if (priced) break; // power exhausted; farther only needs more
-          continue; // still below the pot-forced minimum travel
-        }
-        priced = true;
-        // Past minimum pace, power and rail costs can only reduce this exit's ease.
-        if (forced * st.ease <= best) break;
+        if (st.ease * forced <= best) continue;
         const v = sat(bestNextValue(st.point, z, skill)) * forced * st.ease;
         if (v > best) best = v;
-        if (best >= spinCap - 1e-9) break; // this exit is saturated
+        if (best >= spinCap - 1e-9) break;
       }
-      // Screening estimates onward control from the natural exit alone.
-      if (tr.rails === 0 || z.mode !== 'full') break;
+      if (z.mode !== 'full') break;
     }
   }
   return best;
@@ -280,7 +265,7 @@ function onwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfile): nu
  * onwardControl depends on the cue position only through the cut angle, its
  * side of the aim line, and (for draw and sidespin reliability) the cue-to-ghost distance:
  * every exit line is traced from the fixed ghost ball. Quantizing those
- * (0.25° cuts, 4″ distances) and memoizing per context makes onward-gated
+ * (1° cuts, 6″ distances) and memoizing per context makes onward-gated
  * zoneValue cheap enough for the route search to use the same gated zones
  * the renderer draws.
  */
@@ -288,8 +273,8 @@ function cachedOnwardControl(g: ShotGeometry, z: ZoneContext, skill: SkillProfil
   const side = cross(g.aim, g.cueDir) >= 0 ? 1 : 0;
   // Both screening passes use coarser bins.
   const screen = z.mode !== 'full';
-  const cutB = Math.round(g.cut * ((screen ? 90 : 720) / Math.PI));
-  const distB = Math.min(63, Math.round(g.dCueGhost / (screen ? 12 : 4)));
+  const cutB = Math.round(g.cut * ((screen ? 90 : 180) / Math.PI));
+  const distB = Math.min(63, Math.round(g.dCueGhost / (screen ? 12 : 6)));
   const key = (isStraight(g) ? 131072 : 0) + side * 65536 + cutB * 64 + distB;
   const memo = (z.controlMemo ??= new Map());
   const hit = memo.get(key);

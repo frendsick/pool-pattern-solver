@@ -53,6 +53,7 @@ describe('near-pocket acceptance (image #26, 2026-06-12 round 14)', () => {
     const pattern = solve(layout, INTERMEDIATE)!;
     expect(pattern).not.toBeNull();
     expect(pattern.shots[1].pocket.id).toBe('TS');
-    expect(pattern.score).toBeGreaterThan(0.7);
+    expect(pattern.shots[1].potProb).toBeGreaterThan(0.95);
+    expect(pattern.shots[1].eNext).toBeGreaterThan(0.9);
   });
 });

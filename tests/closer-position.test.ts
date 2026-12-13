@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { vec, dist } from '../src/geometry';
-import { Layout } from '../src/table';
+import { Layout, TABLE_W } from '../src/table';
 import { INTERMEDIATE } from '../src/skill';
 import { solve } from '../src/solver';
 
@@ -46,9 +46,12 @@ describe('get closer to the next ball, not a full-table leave (seed 149894255)',
     // An angle on the 4 — not the dead-straight ~4 deg leave that traps the cue.
     expect(s4.cutDeg).toBeGreaterThan(12);
 
-    // The leave on the 5 reaches mid-table, not the full length of the table.
-    const ball5 = layout.balls[4].pos;
+    // A diagonal approach can exceed 60 inches even from mid-table.
+    // Require the cue to reach the central diamonds and leave a good pot.
+    const s5 = pattern!.shots[4];
     expect(s4.landing).not.toBeNull();
-    expect(dist(s4.landing!, ball5)).toBeLessThan(60);
+    expect(s4.landing!.x).toBeLessThan(TABLE_W / 2 + TABLE_W / 8);
+    expect(dist(s4.landing!, s5.ball.pos)).toBeLessThan(dist(s4.ghost, s5.ball.pos) - TABLE_W / 8);
+    expect(s5.potProb).toBeGreaterThan(0.8);
   });
 });

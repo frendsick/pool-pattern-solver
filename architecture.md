@@ -26,12 +26,13 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
 | --- | --- | --- | --- |
 | `geometry.ts` | 71 | 2D vector math, ray/segment-circle intersection, reflection. Pure, leaf. | None |
 | `table.ts` | 106 | Table dimensions, pockets, `Ball`/`Layout` types, `effectiveAcceptance`, `onTable`. | `geometry` |
-| `stroke.ts` | 106 | Cue-ball speed and vertical spin from launch to contact, inverse stroke and tip limits. | None |
-| `shots.ts` | 543 | Shot Types, stroke verification, 30°-rule carom path, rail rebound, obstacle and scratch clearance (ADR-0001/0003). | `geometry`, `stroke`, `table` |
-| `skill.ts` | 487 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `INTERMEDIATE` is the shipped profile. | `geometry`, `table`, `shots`, `stroke` |
-| `zone.ts` | 631 | Position Window: the `zoneValue` scoring field + `zonePolygons` render approximation. `zoneContext`, `zonePeak`, `zoneBar`, rail-band/proximity logic. | `geometry`, `table`, `shots`, `skill` |
+| `stroke.ts` | 119 | Cue-ball speed and spin from launch to contact, inverse stroke and tip limits. | None |
+| `cushion.ts` | 71 | Cushion impulse, roll-out and sidespin decay between contacts. | `geometry`, `stroke`, `table` |
+| `shots.ts` | 546 | Shot Types, stroke verification, 30°-rule carom path, power and distance traces, obstacle and scratch clearance (ADR-0001/0003/0007). | `cushion`, `geometry`, `stroke`, `table` |
+| `skill.ts` | 602 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `INTERMEDIATE` is the shipped profile. | `geometry`, `table`, `shots`, `stroke` |
+| `zone.ts` | 647 | Position Window: the `zoneValue` scoring field + `zonePolygons` render approximation. `zoneContext`, `zonePeak`, `zoneBar`, rail-band/proximity logic. | `geometry`, `table`, `shots`, `skill` |
 | `value.ts` | 166 | Backward value surfaces (ADR-0004): `V_k` rasters built from the 9 down, the shared onward-control gate (`gateFor`, `surfacesForLayout`, `zoneInputsForBall`). | `geometry`, `table`, `skill`, `zone` |
-| `route.ts` | 701 | Route exploration & scoring: `zoneTargets`, `routeCandidates` (fast prune), `expectedNextPot` (landing-spread quadrature), `pocketRisk`, `clearanceRisk`, `finalSafetyRoute` (the final ball's no-scratch pot). | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `stroke` |
+| `route.ts` | 778 | Route exploration & scoring: `zoneTargets`, `routeCandidates` (fast prune), `expectedNextPot` (landing-spread quadrature), `pocketRisk`, `clearanceRisk`, `finalSafetyRoute` (the final ball's no-scratch pot). | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `stroke` |
 | `seed.ts` | 187 | Ball-in-hand seeds: angle×distance grid per pocket + shotline-aligned `alignedCuts`. Produces the beam search's `initialNodes`. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `solver`(types) |
 | `solver.ts` | 464 | Beam search over Patterns. `solve`, `solveFromCue`, `previewLegFromCue`, `expandNodes`, `finalize`. The orchestrator. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `seed`, `explain`, `stroke` |
 | `explain.ts` | 65 | Turns a `PlannedShot` into one human-readable sentence. | `geometry`, `shots`, `skill`, `solver`(types) |
@@ -41,7 +42,7 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
 | `interaction.ts` | 102 | Hit-testing & clamping for drag: point-in-polygon, legal cue position, `wholeTablePolygon`. | `geometry`, `table` |
 | `scene.ts` | 162 | Builds a `Scene` (one Pattern step) for the renderer: gathers window polygons, paths, ghosts. Shared by app and snapshot tool. | `geometry`, `table`, `skill`, `solver`, `zone`, `render`, `interaction` |
 | `render.ts` | 265 | Pure SVG renderer + `svgToTablePoint` inverse mapping. No DOM events. | `geometry`, `table` |
-| `playback.ts` | 165 | Kinematic shot replay (ADR-0006): maps animation time `t` to ball positions along the solver's already-traced geometry under one rolling-friction constant. Pure, no DOM/time. | `geometry`, `shots`, `solver`(types) |
+| `playback.ts` | 163 | Kinematic shot replay (ADR-0006): maps animation time `t` to ball positions along the solver's already-traced geometry under one rolling-friction constant. Pure, no DOM/time. | `geometry`, `shots`, `solver`(types), `stroke` |
 | `instruction.ts` | 37 | Shot names, cut direction and cue-ball travel for practice controls. | `geometry`, `solver`(types), `stroke` |
 | `main.ts` | 616 | App entry: DOM wiring, puzzle lifecycle, step navigation, drag handlers (opening cue + alternative leave), the per-shot `requestAnimationFrame` playback loop, calls scene/render. | `instruction`, `skill`, `generation`, `generator`(types), `geometry`, `table`, `solver`, `scene`, `render`, `playback`, `interaction` |
 
@@ -52,7 +53,9 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
                │
              table              (board, balls, pockets)
                │
-  stroke ──► shots              (cue-ball physics, ADR-0001/0003)
+stroke ──► cushion             (friction and spin transfer)
+               │
+             shots              (cue-ball physics, ADR-0001/0003/0007)
                │
              skill              (all probabilities, ADR-0002)
                │
@@ -124,7 +127,7 @@ scoring each leg against those backward surfaces.
  │       │       │
  │       │       ▼
  │       │  routeCandidates(...)   per node: enumerate pocket × shot type [route.ts]
- │       │       │                 × travel, FAST prune by zone merit.    [shots.ts]
+ │       │       │                 × power, FAST prune by zone merit.    [shots.ts]
  │       │       │                 Held to best pocket's 80% bar (strict),
  │       │       │                 per-pocket fallback only if nothing clears.
  │       │       ▼

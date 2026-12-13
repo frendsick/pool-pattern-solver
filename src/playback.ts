@@ -5,15 +5,14 @@
 //
 // Motion uses a single rolling-friction deceleration constant (`DECEL`). Each
 // moving phase is launched at a start speed derived from an existing solver
-// quantity — `hitDistance` (the hit's equivalent roll-out, for the approach),
-// `travel` (the cue's post-contact carom, comes to rest at `landing`), and
-// `POCKET_PACE` (the pace the object ball still carries as it drops). Durations
-// therefore emerge from distance and hit power: a harder hit approaches faster,
-// a longer route takes longer. "Real-time" is a look, not a measured quantity
-// (ADR-0006) — `DECEL` is one tuned constant, reviewed by feel.
+// quantity. The approach uses the impact speed from the planned stroke.
+// The carom uses the traced path length. The object ball takes the impact
+// speed along the pot line, with a minimum set by `POCKET_PACE`.
+// Playback timing is approximate (ADR-0006).
 
-import { Vec, dist, scale, add, sub, dot } from './geometry';
-import { shotGeometry, hitDistance, POCKET_PACE, pathPowerTravel, caromCurve, departureDir } from './shots';
+import { Vec, dist, scale, add, sub } from './geometry';
+import { POCKET_PACE } from './shots';
+import { contactAt, rollingEnergy } from './stroke';
 import type { PlannedShot } from './solver';
 
 /**
@@ -45,29 +44,6 @@ export interface ShotPlayback {
   duration: number;
   /** Ball positions at animation time `t` (seconds since the shot started). */
   at(t: number): PlaybackState;
-}
-
-/** Arc length along a polyline of the point closest to `target`. */
-function nearestArc(poly: Vec[], target: Vec): number {
-  let acc = 0;
-  let best = Infinity;
-  let bestArc = 0;
-  for (let i = 1; i < poly.length; i++) {
-    const a = poly[i - 1];
-    const ab = sub(poly[i], a);
-    const segLen = Math.hypot(ab.x, ab.y);
-    if (segLen < 1e-9) continue;
-    let t = dot(sub(target, a), ab) / (segLen * segLen);
-    t = Math.max(0, Math.min(1, t));
-    const proj = add(a, scale(ab, t));
-    const d = dist(target, proj);
-    if (d < best) {
-      best = d;
-      bestArc = acc + t * segLen;
-    }
-    acc += segLen;
-  }
-  return bestArc;
 }
 
 /** Point a given distance along a polyline (clamped to its endpoints). */
@@ -109,12 +85,8 @@ function timeToCover(v0: number, d: number): number {
 
 /** Equivalent roll-out (inches) of the hit this shot demands — the approach speed source. */
 function hitEquiv(shot: PlannedShot): number {
-  if (!shot.type) return HIT_FLOOR;
-  const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket);
-  if (!g) return HIT_FLOOR;
-  const initialDir = caromCurve(g, shot.type, 1)?.offsets[0] ?? departureDir(g, shot.type) ?? g.aim;
-  const power = shot.path ? pathPowerTravel(shot.path, initialDir) : shot.travel;
-  return Math.max(hitDistance(g, shot.type, power), HIT_FLOOR);
+  const impact = contactAt(shot.stroke, dist(shot.cuePos, shot.ghost));
+  return impact ? Math.max(rollingEnergy(impact.speed), HIT_FLOOR) : HIT_FLOOR;
 }
 
 /**
@@ -130,13 +102,8 @@ export function buildPlayback(shot: PlannedShot): ShotPlayback {
   const ghost = shot.ghost;
   const objStart = shot.ball.pos;
   const objEnd = shot.pocket.target;
-  const caromPath = shot.path && shot.path.length >= 2 ? shot.path : null;
-  // The cue rests on `landing` — the planned leave, which is exactly the NEXT
-  // shot's cue position, so the freeze flows seamlessly into the next step's
-  // diagram. The traced `path` can overshoot it: a stop shot's landing is the
-  // ghost (cue "stays put") while its path runs ~0.5in past by minCueTravel.
-  // So we walk the cue only as far as the path point nearest `landing` (zero
-  // for a stop — it never creeps forward) and freeze there.
+  // Stop shots trace a short path only to estimate scratch risk.
+  const caromPath = shot.type !== 'stop' && shot.path && shot.path.length >= 2 ? shot.path : null;
   const landing = shot.landing ?? (caromPath ? caromPath[caromPath.length - 1] : ghost);
 
   // Phase 1: approach. The cue decelerates toward a virtual rest at
@@ -148,10 +115,12 @@ export function buildPlayback(shot: PlannedShot): ShotPlayback {
   const vContact = Math.sqrt(2 * DECEL * H);
   const TA = approachPoly ? (v0Approach - vContact) / DECEL : 0;
 
-  // Phase 2a: cue carom. The cue walks the traced path up to the point nearest
-  // `landing` (LC), coming to rest there. Clamping to `landing` rather than the
-  // raw path end keeps a stop shot put and avoids overshoot/snap-back.
-  const LC = caromPath ? nearestArc(caromPath, landing) : 0;
+  // A square rebound can cross the landing on its way to the rail.
+  // Play every segment through the final visit to the landing.
+  let LC = 0;
+  if (caromPath) {
+    for (let i = 1; i < caromPath.length; i++) LC += dist(caromPath[i - 1], caromPath[i]);
+  }
   const v0Carom = Math.sqrt(2 * DECEL * LC);
   const TC = LC > 1e-6 ? Math.sqrt((2 * LC) / DECEL) : 0;
 

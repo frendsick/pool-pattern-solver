@@ -11,8 +11,8 @@ Sidespin is now part of the model, but not as another Shot Type. Shot Type stays
 the vertical cue-ball action: stop, follow, stun, stun-run-through, touch of low, or draw.
 Sidespin is a signed left/right control axis composed with those actions.
 The [stroke check](./0001-idealized-four-shot-type-cue-ball-model.md)
-reserves room for both offsets on the cue ball. The cushion model still
-receives the selected sidespin setting.
+reserves room for both offsets on the cue ball. The launch speed and side
+offset set the initial sidespin.
 
 ## Decision
 
@@ -34,29 +34,23 @@ less distance to move the cue ball off line. Extra uncertainty at the rail
 still depends on the spin amount. Adding a firmer stroke does not change
 the reference for either calculation.
 
-The first implementation models sidespin only through cushion rebound. Known
-full effects of sidespin include squirt, swerve, object-ball throw, and changed
-cushion rebound angles, but squirt, swerve, and throw are deferred. The first
-solver win is rail-assisted position: sidespin can open or hold a rebound angle
-that mirror-law rebound cannot express.
+## Amendment for [#51](https://github.com/frendsick/pool-pattern-solver/issues/51)
 
-Cushion rebound is calibrated by diamond displacement: half-maximum sidespin
-(`0.5`, roughly one tip of spin) moves a straight long-rail-to-long-rail kick
-about one diamond from the mirror line, while maximum sidespin would move about
-two diamonds. The effect scales down as the cue ball attacks the cushion at a
-larger angle.
+The original diamond adjustment used the selected tip offset and retained
+a fixed fraction of spin at each rail. It missed the speed lost in a full
+hit and the spin that a cushion can impart. On the [one-rail control](../physics-benchmark.md)
+the predicted leave differed from pooltool by almost half a table.
 
-That dropoff is an intentional heuristic: the rebound adjustment is multiplied
-by the cue ball's normal component into the cushion, so square cushion contact
-gets the full calibrated effect and glancing contact gets little effect. In
-real play, the rebound change depends on the spin/speed ratio at cushion
-contact, not just the originally chosen sidespin amount. That ratio can be
-changed before the cushion by cloth drag, draw/drag action, object-ball
-collision speed loss, shot speed, cue elevation, and table conditions. The
-implementation does not maintain that physical spin state.
+Track signed sidespin as surface speed. Reduce it with time on the cloth
+and preserve it through the ideal object-ball collision. At the cushion,
+friction opposes slip at the nose. Running spin opens the rebound and
+reverse spin checks it. An oblique hit can give a rolling ball sidespin
+even with a center-axis stroke. Pass the new state to the next leg.
 
-Each cushion retains a fraction of the incoming sidespin. The model still
-omits spin induced by cushion contact.
+Treat each arrival as rolling and include the short slide after rebound
+in the outgoing travel. This keeps the calculation analytic. Revisit the
+slide when nearby cushions or balls make the immediate direction important.
+Squirt, swerve and object-ball throw remain outside the model.
 
 Route search and onward control compare left and right spin with the natural
 rebound. A playable natural Route can cross a narrow part of the Position
