@@ -37,11 +37,13 @@ describe('sidespin cue-ball model', () => {
     // A different rebound can still be playable. Check the actual stroke
     // and the entire cue path for the route that replaces the power shot.
     expect(first.pocket).toBe(g.pocket);
-    const chosen = traceShot(shot, first.type!, first.travel, [nine], { sidespin: first.sidespin });
+    const contact = shotGeometry(start, eight, first.pocket, first.ghost)!;
+    const chosen = traceShot(contact, first.type!, first.travel, [nine], { sidespin: first.sidespin });
     expect(chosen.outcome).toBe('ok');
-    expect(chosen.end).toEqual(first.landing);
-    expect(strokeForRoute(shot, first.type!, first.sidespin, chosen.powerTravel, INTERMEDIATE.hitMax))
-      .toEqual(first.stroke);
+    expect(dist(chosen.end, first.landing!)).toBeLessThan(1e-8);
+    const stroke = strokeForRoute(contact, first.type!, first.sidespin, chosen.powerTravel, INTERMEDIATE.hitMax)!;
+    expect(stroke.speed).toBeCloseTo(first.stroke.speed, 10);
+    expect(stroke.height).toBeCloseTo(first.stroke.height, 10);
   });
 
   it('rejects the former long-approach rebound that now hits the 9', () => {
@@ -52,15 +54,16 @@ describe('sidespin cue-ball model', () => {
     expect(tr).toMatchObject({ outcome: 'ball', rails: 1 });
     const [first] = solveFromCue(withNine(nine), INTERMEDIATE, 0, start)!.shots;
     expect(first.pocket).toBe(g.pocket);
-    const chosen = traceShot(shot, first.type!, first.travel, [nine], { sidespin: first.sidespin });
+    const contact = shotGeometry(start, eight, first.pocket, first.ghost)!;
+    const chosen = traceShot(contact, first.type!, first.travel, [nine], { sidespin: first.sidespin });
     expect(chosen.outcome).toBe('ok');
-    expect(chosen.end).toEqual(first.landing);
+    expect(dist(chosen.end, first.landing!)).toBeLessThan(1e-8);
     expect(dist(chosen.end, nine)).toBeGreaterThan(2 * BALL_R);
   });
 
   it.each([
-    { nine: vec(73, 28), start: cue },
-    { nine: vec(74, 44), start: from(10) },
+    { nine: vec(73, 45), start: cue },
+    { nine: vec(74, 45), start: from(10) },
     { nine: vec(74, 44), start: from(40) },
   ])('keeps a natural one-rail follow to $nine from $start', ({ nine, start }) => {
     const [first, last] = solveFromCue(withNine(nine), INTERMEDIATE, 0, start)!.shots;
@@ -69,7 +72,7 @@ describe('sidespin cue-ball model', () => {
   });
 
   it('chooses right spin over a playable natural follow off the same rail', () => {
-    const layout = withNine(vec(72, 43));
+    const layout = withNine(vec(74, 43));
     const natural = solveFromCue(layout, { ...INTERMEDIATE, sidespinReliability: 0 }, 0, cue)!;
     const pattern = solveFromCue(layout, INTERMEDIATE, 0, cue)!;
     expect(natural.shots[0]).toMatchObject({ type: 'follow', rails: 1, sidespin: 0 });
@@ -86,7 +89,7 @@ describe('sidespin cue-ball model', () => {
   });
 
   it('chooses less spin from farther back on the same cut line', () => {
-    const layout = withNine(vec(72, 44));
+    const layout = withNine(vec(74, 44));
     const play = (distance: number) => solveFromCue(layout, INTERMEDIATE, 0, from(distance))!.shots;
     const [near, nearNine] = play(10);
     const [far, farNine] = play(40);

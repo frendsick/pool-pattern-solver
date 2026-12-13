@@ -61,9 +61,9 @@ rail. Distances are between the predicted and simulated resting centers.
 | Short approach | 37.0 | 87.99, 28.31 | 87.10, 26.32 | 2.2 |
 | Long approach | 30.1 | 77.53, 35.84 | 77.05, 34.67 | 1.3 |
 
-On the same Layouts the intermediate player now gets a touch of low,
-a two-rail follow and a touch of low. Pooltool left the cue ball 3.0,
-2.6 and 10.7 inches from these predictions. The first two leaves met
+With [throw correction](./solver-guide.md#shot-physics), the intermediate
+player gets stun, a two-rail follow and a touch of low on the same Layouts.
+Pooltool left the cue ball 2.7, 2.7 and 9.1 inches from these predictions. The first two leaves met
 the primary Position Window's quality threshold. On the long approach,
 the simulated leave changed the 9 from bottom left to top side.
 A scratch, a different pot outcome or contact with the 9 invalidates a

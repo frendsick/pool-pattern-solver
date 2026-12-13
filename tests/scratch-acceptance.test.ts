@@ -53,9 +53,9 @@ describe('golden: follow into position for the 8 (seed 663545194)', () => {
     expect(eight.potProb).toBeGreaterThan(0.85);
 
     // Check both sides of the leave even when the path crosses the shot line.
-    const g = shotGeometry(first.cuePos, first.ball.pos, first.pocket)!;
+    const g = shotGeometry(first.cuePos, first.ball.pos, first.pocket, first.ghost)!;
     const bar = zoneBar(first.zone!, INTERMEDIATE, 0, first.windowRef!);
-    for (let delta = -8; delta <= 8; delta++) {
+    for (let delta = -10; delta <= 6; delta++) {
       const trace = traceShot(g, first.type!, first.travel + delta, obstacles, { sidespin: first.sidespin });
       expect(trace.outcome).toBe('ok');
       expect(strokeForRoute(g, first.type!, first.sidespin, trace.powerTravel, INTERMEDIATE.hitMax)).not.toBeNull();

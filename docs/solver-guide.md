@@ -93,7 +93,7 @@ to the mirror angle missed that difference.
 
 The planar model assumes rolling arrival at a cushion. For an early rail
 during a slide it uses the local direction and remaining roll-out energy.
-It omits squirt, swerve and systematic object-ball throw. See the
+It omits squirt and swerve. See the
 [reference comparisons](./physics-benchmark.md) for limits on accuracy.
 
 A scratch requires clearing the jaws and reaching the drop. The cue ball
@@ -118,8 +118,8 @@ These fields define the assumed player and affect pot probabilities, route
 reliability, landing spread, and zone feasibility:
 
 - `aimSigma`: base cue-aim direction error.
-- `throwSigma`: object-ball direction noise at contact, independent of
-  cue-ball distance.
+- `throwSigma` sets residual object-ball direction noise after the
+  systematic throw correction. It is independent of cue-ball distance.
 - `maxCut`: hard maximum makeable cut.
 - `comfortCut`: cut threshold after which long cue-to-object distances are
   rejected.
@@ -169,7 +169,7 @@ small openings between blockers. Tip offsets stay within the practical
 limit and launch speed saturates at the player's ceiling.
 
 Each sample checks the approach, finds the actual contact point and
-calculates the speed and spin there. `potWithThrow` integrates the remaining
+recalculates throw from the cut, speed and spin there. `potWithThrow` integrates the remaining
 object-ball direction noise over the visible part of the mouth. The
 object ball must reach the pocket. `traceContact` in [src/shots.ts](../src/shots.ts)
 uses the actual roll, including any lost backspin, for that sample's
@@ -198,8 +198,8 @@ inline separately:
   lets the trace start at the rolling segment. If the slide can reach an
   obstacle or cushion, the trace starts at the ghost. After a cushion,
   `walkExit` adjusts the power step for energy loss. A blocked sample can
-  split an interval even when a firmer stroke clears the obstacle. At a
-  given power, a collision before the first rail rules out all spin settings.
+  split an interval even when a firmer stroke clears the obstacle. Different
+  spin settings can change contact before the first rail.
 
 ### Table And Pocket Geometry
 
@@ -241,6 +241,26 @@ arrival energy at which this allowance halves. These are estimates.
 The model omits repeated jaw contacts and can miss balls that rattle in.
 
 ### Shot Physics
+
+[src/throw.ts](../src/throw.ts) separates the intended pot line
+(`ShotGeometry.aim`) from the line of centers at contact (`normal`).
+
+- `throwAngle` uses [Alciatore's contact model and friction fit](https://drdavepoolinfo.com/technical_proofs/new/TP_A-14.pdf#page=5).
+  Cut and sidespin can add or cancel horizontal slip. Draw and follow
+  contribute vertical slip. The friction estimate depends on total slip
+  speed and assumes equal solid balls. It has no table-specific calibration.
+- `exitGeometry` estimates throw at the softest playable pace to scan a
+  common landing line for each action and spin. This shortcut can miss a
+  narrow opening that only a different speed clears. `tracePot` solves the
+  aim again at the actual power of each shortlisted Route and finish.
+  Each trial moves the ghost, recomputes the cut and traces the cue ball
+  from that contact. The carom still assumes ideal separation.
+- `potGeometry` uses the selected action, sidespin and impact energy
+  (`ZoneContext.potStroke`) to calculate the next pot across the resolved
+  Position Window. A longer approach may need a firmer hit to keep that
+  spin. The window recalculates throw at the higher speed and excludes
+  positions beyond the stroke limit. The onward gate compares all exits.
+  The diagram and playback use the selected ghost and the original pot line.
 
 [src/stroke.ts](../src/stroke.ts) owns the approach to contact.
 
@@ -359,7 +379,9 @@ shot and what window is drawn:
   mishit lines, not leaves. The opening spares a `LANDING_KEEP`-inch disk around the
   route's landing. Only the one lobe holding the landing (else the largest) is
   drawn, so a ball cutting clean across shows just the played side, and stray
-  islands fall away.
+  islands fall away. If the selected stroke places the landing between
+  samples at the window threshold, `buildWindows` keeps the playable
+  corners of that fan cell. Each edge must still clear the obstacles.
 - `cachedOnwardControl`: memoization quantization for onward-control values.
   Full search groups nearby cuts and approach distances to limit the cost
   of tracing each power. This can smooth narrow differences in the gate.

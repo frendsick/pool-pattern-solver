@@ -5,6 +5,7 @@ import { minCueTravel, minStrokeTravel, shotGeometry, strokeForRoute, traceShot 
 import { INTERMEDIATE, potProbability, type SkillProfile } from '../src/skill';
 import { contactAt } from '../src/stroke';
 import { pocketById } from '../src/table';
+import { tracePot } from '../src/throw';
 
 const exact: SkillProfile = {
   ...INTERMEDIATE, aimSigma: 0, throwSigma: 0, tipHeightSigma: 0, tipSideSigma: 0,
@@ -77,14 +78,17 @@ describe('joint execution outcomes', () => {
     expect(result.safe).toBe(result.pot);
   });
 
-  it('recovers the analytical aim and throw estimate on an open, long pot', () => {
+  it('distinguishes cut-dependent throw from residual noise on an open, long pot', () => {
     const shot = shotGeometry(vec(88, 42), vec(50, 24), pocketById('BL'))!;
     const stroke = strokeForRoute(shot, 'follow', 0, minCueTravel(shot, 'follow'), exact.hitMax)!;
     const skill = { ...exact, aimSigma: INTERMEDIATE.aimSigma, throwSigma: INTERMEDIATE.throwSigma };
     const pot = evaluateStroke(shot, 'follow', 0, stroke, [], skill, false).pot;
     expect(pot).toBeGreaterThan(0.3);
     expect(pot).toBeLessThan(0.7);
-    expect(pot).toBeCloseTo(potProbability(shot, shot.pocket, skill), 2);
+    // On a nearly full hit, throw partly cancels the effect of small aim errors.
+    const estimate = potProbability(shot, shot.pocket, skill);
+    expect(pot).toBeGreaterThan(estimate);
+    expect(pot - estimate).toBeLessThan(0.03);
     expect(evaluateStroke(shot, 'follow', 0, stroke, [], skill, true).pot).toBe(pot);
   });
 });
@@ -94,10 +98,11 @@ describe('the stroke sets the carom', () => {
     // Keep the intended contact, speed at impact and leave identical.
     function draw(distance: number) {
       const cue = sub(g.ghost, scale(g.cueDir, distance));
-      const shot = shotGeometry(cue, eight, g.pocket)!;
-      const stroke = strokeForRoute(shot, 'draw', 0, 35, exact.hitMax)!;
+      const base = shotGeometry(cue, eight, g.pocket)!;
+      const { g: shot, powerTravel } = tracePot(base, 'draw', 0, [], 35)!;
+      const stroke = strokeForRoute(shot, 'draw', 0, powerTravel, exact.hitMax)!;
       const soft = { ...stroke, speed: stroke.speed * (1 - speedOnly.launchSpeedSigma.draw) };
-      const roll = contactAt(soft, distance)!.roll;
+      const roll = contactAt(soft, shot.dCueGhost)!.roll;
       const result = evaluateStroke(shot, 'draw', 0, stroke, [], speedOnly, false,
         p => Number(dist(p, vec(65, 48.5)) < 8));
       return { roll, ...result };

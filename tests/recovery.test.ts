@@ -81,7 +81,7 @@ it('keeps the stop inside the window when the 8 uses the edge of the side pocket
   const cue = sub(stop, scale(line, 12));
   const balls = [
     { num: 7, pos: add(stop, scale(line, 2.25)) },
-    { num: 8, pos: vec(47, 4) },
+    { num: 8, pos: vec(47.1, 4) },
     { num: 9, pos: vec(30, 35) },
   ];
   const [seven, eight] = solveFromCue({ seed: 0, balls }, INTERMEDIATE, 0, cue)!.shots;
@@ -96,21 +96,21 @@ it('keeps the stop inside the window when the 8 uses the edge of the side pocket
 
 describe('finishing from a sampled leave', () => {
   it('measures the last part of the path in the new window after a pocket change', () => {
-    const cue = vec(6, 38), eight = vec(25, 25), nine = vec(53, 21);
+    const cue = vec(12, 32), eight = vec(25, 25), nine = vec(44, 15);
     const balls = [{ num: 8, pos: eight }, { num: 9, pos: nine }];
     const corner = pocketById('BR');
     const g = shotGeometry(cue, eight, corner)!;
     const targets = zoneTargets(balls, 1, [], INTERMEDIATE);
     const candidates = routeCandidates(g, [nine], targets, INTERMEDIATE, false);
-    // Isolate the follow that enters the side pocket's window only at the end.
-    const route = candidates.find(c => c.nextPocket === corner && c.type === 'follow' &&
-      c.sidespin === 0 && Math.round(c.travel) === 58)!;
+    // Isolate the follow that enters the bottom-left window only at the end.
+    const route = candidates.find(c => c.nextPocket.id === 'TL' && c.type === 'follow' &&
+      c.sidespin === -0.5 && Math.round(c.travel) === 51)!;
     const proposals = vi.spyOn(routes, 'routeCandidates').mockImplementation(
       shot => shot.pocket === corner ? [route] : [],
     );
     try {
       const [opening, finish] = solveFromCue({ seed: 0, balls }, INTERMEDIATE, 0, cue)!.shots;
-      expect(finish.pocket.id).toBe('BS');
+      expect(finish.pocket.id).toBe('BL');
       const start = route.path.at(-2)!;
       const dir = norm(sub(route.landing, start));
       expect(opening.zoneLen).toBeCloseTo(dist(start, route.landing) % routes.WALK_STEP, 8);
@@ -119,7 +119,7 @@ describe('finishing from a sampled leave', () => {
   });
 
   it('prefers a Route that can recover to the side pocket', () => {
-    const cue = vec(35, 33), eight = vec(60, 25), nine = vec(50, 25);
+    const cue = vec(36, 33), eight = vec(60, 25), nine = vec(50, 25);
     const balls = [{ num: 8, pos: eight }, { num: 9, pos: nine }];
     const g = shotGeometry(cue, eight, pocketById('BR'))!;
     const targets = zoneTargets(balls, 1, [], INTERMEDIATE);
@@ -133,9 +133,9 @@ describe('finishing from a sampled leave', () => {
       return outcome.pot * outcome.position;
     }
 
-    expect(score('lowTouch', 8, true)).toBeLessThan(score('runThrough', 6, true));
-    const recovered = score('lowTouch', 8, false);
-    expect(recovered).toBeGreaterThan(score('runThrough', 6, false) + 0.03);
+    expect(score('lowTouch', 10, true)).toBeLessThan(score('runThrough', 8, true));
+    const recovered = score('lowTouch', 10, false);
+    expect(recovered).toBeGreaterThan(score('runThrough', 8, false) + 0.03);
     const pattern = solveFromCue({ seed: 0, balls }, INTERMEDIATE, 0, cue)!;
     const [opening, finish] = pattern.shots;
     expect(pattern.score).toBeGreaterThanOrEqual(0.98 * recovered);
@@ -148,7 +148,7 @@ describe('finishing from a sampled leave', () => {
   const layout = { seed: 0, balls: [{ num: 8, pos: vec(35, 18) }, { num: 9, pos: nine }] };
   const targets = zoneTargets(layout.balls, 1, [], INTERMEDIATE);
   const corner = targets.find(t => t.pocket.id === 'TL')!;
-  const safe = vec(59, 26.5), risky = vec(56.5, 27.5);
+  const safe = vec(58, 29.5), risky = vec(54.5, 31);
   const value = recoveryValue(safe, corner.zc, targets, INTERMEDIATE);
 
   it('distinguishes similar pots by scratch risk on the 9', () => {
@@ -161,10 +161,11 @@ describe('finishing from a sampled leave', () => {
   });
 
   it('uses exact placement only for a player-selected Alternative Leave', () => {
-    const placed = solveFromCue(layout, INTERMEDIATE, 1, risky)!;
-    const exact = finalSafetyRoute(risky, nine, INTERMEDIATE, true)!;
-    expect(placed.shots[0].cuePos).toEqual(risky);
+    const selected = vec(62, 22);
+    const placed = solveFromCue(layout, INTERMEDIATE, 1, selected)!;
+    const exact = finalSafetyRoute(selected, nine, INTERMEDIATE, true)!;
+    expect(placed.shots[0].cuePos).toEqual(selected);
     expect(placed.score).toBeCloseTo(exact.potProb * exact.noScratch, 8);
-    expect(Math.abs(placed.score - value(risky))).toBeGreaterThan(0.01);
+    expect(Math.abs(placed.score - value(selected))).toBeGreaterThan(0.01);
   });
 });

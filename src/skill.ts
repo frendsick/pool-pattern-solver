@@ -26,8 +26,8 @@ export interface SkillProfile {
   /** Std dev of the cue aim direction error, radians. */
   aimSigma: number;
   /**
-   * Std dev of object-ball direction noise at contact (cut-induced throw,
-   * cloth roll-off), radians. Unlike aim error it is NOT amplified by cue
+   * Residual object-ball direction noise after throw compensation, in
+   * radians. Unlike aim error it is not amplified by cue
    * travel — but the pocket's angular window shrinks with ball-to-pocket
    * distance while this noise stays, so long pots are punished even with the
    * cue ball parked close behind: closer pockets need much less accuracy.
@@ -457,8 +457,7 @@ export function exitLine(g: ShotGeometry, locus: CaromLocus, obstacles: Vec[], r
     }
   }
   const rail = line.travelled / locus.eta;
-  return { clear, room, rail: locus.arc ? Math.min(rail, railRoom / locus.arc) : rail,
-    blocked: undefined as Map<number, ExitStep> | undefined };
+  return { clear, room, rail: locus.arc ? Math.min(rail, railRoom / locus.arc) : rail };
 }
 
 /**
@@ -478,14 +477,6 @@ export function* walkExit(
   if (power > max) return;
   const dir = locus.rollingDir;
   while (power <= max) {
-    // Before the first cushion sidespin cannot change a collision.
-    // Reuse blocked powers across spin settings, keeping interval breaks.
-    const prior = line.blocked?.get(power);
-    if (prior) {
-      yield prior;
-      power += step;
-      continue;
-    }
     // At higher speeds the rail-free price is an upper bound even if the
     // path avoids a collision or uses fewer cushions.
     const upper = price(power);
@@ -516,7 +507,6 @@ export function* walkExit(
       travel: tr.travelled + extra, point: tr.end, rails: tr.rails, dirAt: tr.dirAt,
       ease: blocked ? 0 : upper * railPrice(g, type, tr.rails, firstRail, skill), blocked,
     };
-    if (tr.outcome !== 'ok' && tr.rails === 0) (line.blocked ??= new Map()).set(power, result);
     yield result;
     // Aim for one step of additional travel on the last leg.
     power += step / tr.retention;

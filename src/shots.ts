@@ -32,28 +32,43 @@ export type Sidespin = (typeof SIDESPINS)[number];
 const LOW_TOUCH = 0.4;
 
 export interface ShotGeometry {
+  cue: Vec;
+  ball: Vec;
   pocket: Pocket;
   /** Unit aim line: object ball -> pocket target. */
   aim: Vec;
+  /** Line of centers at contact. Throw turns the object ball away from this line. */
+  normal: Vec;
   /** Ghost-ball position: where the cue ball center sits at contact. */
   ghost: Vec;
   /** Unit cue ball travel direction: cue -> ghost. */
   cueDir: Vec;
   /** Cut angle in radians, [0, pi/2). */
   cut: number;
-  /** Unit tangent: the perpendicular component of cueDir w.r.t. aim. */
+  /** Unit tangent: the perpendicular component of cueDir w.r.t. normal. */
   tangent: Vec;
   dCueGhost: number;
   dBallPocket: number;
+  // A corrected contact usually serves only one action. Reuse its slide
+  // curve across powers without allocating a map for each trial ghost.
+  unit?: CaromUnit;
 }
 
-export function shotGeometry(cue: Vec, ball: Vec, pocket: Pocket): ShotGeometry | null {
+/** Supply the selected ghost to replay a shot after throw correction. */
+export function shotGeometry(cue: Vec, ball: Vec, pocket: Pocket, ghost?: Vec): ShotGeometry | null {
   const aim = norm(sub(pocket.target, ball));
-  const ghost = sub(ball, scale(aim, 2 * BALL_R));
+  const normal = ghost ? norm(sub(ball, ghost)) : aim;
+  return shotAtNormal(cue, ball, pocket, aim, normal, ghost);
+}
+
+/** Re-aim the cue without moving the object ball or its target. */
+export function shotAtNormal(
+  cue: Vec, ball: Vec, pocket: Pocket, aim: Vec, normal: Vec, ghost = sub(ball, scale(normal, 2 * BALL_R)),
+): ShotGeometry | null {
   const toGhost = sub(ghost, cue);
   const dCueGhost = Math.max(dist(cue, ghost), 1e-6);
   const cueDir = norm(toGhost);
-  return impactGeometry(aim, ghost, cueDir, dCueGhost, dist(ball, pocket.target), pocket);
+  return impactGeometry(cue, ball, pocket, aim, normal, ghost, cueDir, dCueGhost);
 }
 
 /** Recompute the cut at the first contact along an imperfect aim line. */
@@ -66,28 +81,32 @@ export function shotWithAimError(
   if (distance === null) return null;
   const ghost = add(cue, scale(cueDir, distance));
   if (!cuePathClear(cue, ghost, obstacles)) return null;
-  const aim = norm(sub(ball, ghost));
-  return impactGeometry(aim, ghost, cueDir, distance, g.dBallPocket, g.pocket);
+  const normal = norm(sub(ball, ghost));
+  return impactGeometry(cue, ball, g.pocket, g.aim, normal, ghost, cueDir, distance);
 }
 
 function impactGeometry(
-  aim: Vec, ghost: Vec, cueDir: Vec, dCueGhost: number, dBallPocket: number, pocket: Pocket,
+  cue: Vec, ball: Vec, pocket: Pocket, aim: Vec, normal: Vec, ghost: Vec, cueDir: Vec, dCueGhost: number,
 ): ShotGeometry | null {
   if (!onTable(ghost)) return null;
-  const cosCut = dot(cueDir, aim);
+  const cosCut = dot(cueDir, normal);
   if (cosCut <= 0.02) return null; // >~89 degrees: not a real shot
   const cut = Math.acos(Math.min(1, cosCut));
-  const perp = sub(cueDir, scale(aim, cosCut));
+  const perp = sub(cueDir, scale(normal, cosCut));
   const tangent = norm(perp); // zero vector when dead straight
   return {
+    cue,
+    ball,
     pocket,
     aim,
+    normal,
     ghost,
     cueDir,
     cut,
     tangent,
     dCueGhost,
-    dBallPocket,
+    dBallPocket: dist(ball, pocket.target),
+    unit: undefined,
   };
 }
 
@@ -98,8 +117,8 @@ export const isStraight = (g: ShotGeometry): boolean => g.cut < 1e-6;
  * Cue-ball departure direction off the object ball, per shot type.
  * Derived from the rolling/sliding ball model with full follow/draw:
  *   stun:     v ~ sin(cut) * tangent
- *   follow:   v ~ sin(cut) * tangent + (2/7) cos(cut) * aim
- *   draw:     v ~ sin(cut) * tangent - (2/7) cos(cut) * aim
+ *   follow:   v ~ sin(cut) * tangent + (2/7) cos(cut) * normal
+ *   draw:     v ~ sin(cut) * tangent - (2/7) cos(cut) * normal
  *   lowTouch: a fraction of full draw, just off the tangent
  *   runThrough: a quarter of natural roll, just forward of the tangent
  * Returns null for a stun on a dead-straight shot (the cue ball stops:
@@ -116,7 +135,7 @@ export function departureDir(g: ShotGeometry, type: ShotType): Vec | null {
       return norm(scale(g.tangent, s));
     }
     default:
-      return norm(add(scale(g.tangent, s), scale(g.aim, signedRollShare(type) * c)));
+      return norm(add(scale(g.tangent, s), scale(g.normal, signedRollShare(type) * c)));
   }
 }
 
@@ -129,7 +148,7 @@ export function departureDir(g: ShotGeometry, type: ShotType): Vec | null {
 export const POCKET_PACE = 1.25;
 
 /**
- * SIGNED roll share: positive along the aim line (follow), negative against
+ * SIGNED roll share: positive along the contact normal (follow), negative against
  * it (draw, touch of low), zero for stun. The sign matters for the carom
  * direction's sensitivity to contact error (caromDirSigma in skill.ts).
  */
@@ -169,6 +188,8 @@ export interface CaromCurve {
 }
 
 interface CaromUnit {
+  type: ShotType;
+  slip: number;
   /** Unit-scale slide parabola (offsets from the ghost). */
   pts: Vec[];
   arc: number;
@@ -180,16 +201,13 @@ interface CaromUnit {
   eta: number;
 }
 
-// A geometry is fixed for the many travel samples in a route or zone scan.
-const caromUnits = new WeakMap<ShotGeometry, Partial<Record<ShotType, CaromUnit>>>();
-
 /**
  * The 30-degree-rule trajectory (pooltool 30_degree_rule example): off the
  * object ball the cue ball departs ALONG THE TANGENT LINE, then sliding
  * friction bends it on a parabola into the type's carom line (departureDir).
  * With impact spin k (fraction of natural roll: follow 1, stun 0, recovered
  * from signedRollShare for draw/lowTouch so the carom lines stay exactly the
- * calibrated ones), the slide phase in (tangent, aim) components is
+ * calibrated ones), the slide phase in (tangent, normal) components is
  *   r(τ) = (2q/7)·[ s·(τ − τ²(1−k)/7)·t̂ + (τ²·k·c/7)·â ],  τ ∈ [0,1],
  *   q = |(1−k)·s, k·c|  (slip speed share),  s = sin cut, c = cos cut,
  * after which the ball rolls p·v straight along departureDir, p² the speed
@@ -207,7 +225,7 @@ function slideAtRoll(g: ShotGeometry, k: number) {
     const tau = i / CURVE_SEGS;
     const ct = ((2 * q) / 7) * s * (tau - (tau * tau * (1 - k)) / 7);
     const ca = ((2 * q) / 7) * ((tau * tau * k * c) / 7);
-    const p = add(scale(g.tangent, ct), scale(g.aim, ca));
+    const p = add(scale(g.tangent, ct), scale(g.normal, ca));
     arc += dist(prev, p);
     pts.push(p);
     prev = p;
@@ -220,15 +238,13 @@ function slideAtRoll(g: ShotGeometry, k: number) {
 function caromUnit(g: ShotGeometry, type: ShotType): CaromUnit | null {
   // Stun slides straight down the tangent.
   if (type === 'stop' || type === 'stun') return null;
-  const cached = caromUnits.get(g);
-  if (cached?.[type]) return cached[type];
-  const { pts, arc, roll } = slideAtRoll(g, contactRoll(type));
+  if (g.unit?.type === type) return g.unit;
+  const { pts, arc, roll, slip } = slideAtRoll(g, contactRoll(type));
   const dir = departureDir(g, type)!;
   const locus = add(pts[pts.length - 1], scale(dir, roll));
   const len = Math.hypot(locus.x, locus.y);
-  const unit = { pts, arc, roll, locusDir: scale(locus, 1 / len), eta: len / (arc + roll) };
-  if (cached) cached[type] = unit;
-  else caromUnits.set(g, { [type]: unit });
+  const unit = { type, pts, arc, roll, slip, locusDir: scale(locus, 1 / len), eta: len / (arc + roll) };
+  g.unit = unit;
   return unit;
 }
 
@@ -286,8 +302,8 @@ export function minStrokeTravel(g: ShotGeometry, type: ShotType): number {
   return cueDistanceShare(g, type) * minimumStrokeHit(g, type);
 }
 
-function minimumStrokeHit(g: ShotGeometry, type: ShotType): number {
-  return Math.max(minimumHit(g), minimumContactHit(g.dCueGhost, contactRoll(type), 0));
+export function minimumStrokeHit(g: ShotGeometry, type: ShotType, sidespin: Sidespin = 0): number {
+  return Math.max(minimumHit(g), minimumContactHit(g.dCueGhost, contactRoll(type), sidespin));
 }
 
 export function pocketPace(g: ShotGeometry): number {
@@ -490,10 +506,10 @@ export function caromSpin(g: ShotGeometry, type: ShotType, sidespin: Sidespin, h
   if (!sidespin || type === 'stop') return undefined;
   const roll = contactRoll(type);
   const { spin, loss } = spinApproach(g.dCueGhost, hit, roll, sidespin);
-  const slip = Math.hypot((1 - roll) * Math.sin(g.cut), roll * Math.cos(g.cut));
   // Stun and near-straight shots omit the slide polyline. Count the
   // slide time once, then start rolling decay at the actual transition.
   const unit = caromUnit(g, type);
+  const slip = unit?.slip ?? Math.sin(g.cut);
   const rollingStart = hit * (unit ? 2 * SLIDE_ROLL_RATIO * unit.roll : (5 / 7 * Math.sin(g.cut)) ** 2);
   return { spin: spinAfterSlide(spin, loss, slip, rollingSpeed(hit)),
     rollingStart };
@@ -508,8 +524,8 @@ export function traceContact(
   const scaleBy = 2 * SLIDE_ROLL_RATIO * rollingEnergy(speed);
   const travel = (arc + roll) * scaleBy;
   const s = Math.sin(g.cut);
-  const dir = travel <= 1e-6 ? g.aim :
-    norm(add(scale(g.tangent, s * (5 + 2 * k)), scale(g.aim, 2 * k * Math.cos(g.cut))));
+  const dir = travel <= 1e-6 ? g.normal :
+    norm(add(scale(g.tangent, s * (5 + 2 * k)), scale(g.normal, 2 * k * Math.cos(g.cut))));
   const curve = s < 0.03 || !k || travel <= 1e-6 ? undefined :
     { offsets: pts.map(p => scale(p, scaleBy)), arc: arc * scaleBy };
   return tracePathAtPower(g.ghost, dir, travel, obstacles, {
@@ -521,7 +537,7 @@ export function traceShotAtPower(
   g: ShotGeometry, type: ShotType, powerTravel: number, obstacles: Vec[], options: ShotOptions = {},
 ): PowerTrace {
   const error = options.directionError ?? 0;
-  const dir = departureDir(g, type) ?? g.aim;
+  const dir = departureDir(g, type) ?? g.normal;
   const base = caromCurve(g, type, powerTravel);
   const curve = base && error ? {
     offsets: base.offsets.map(p => rotate(p, error)), arc: base.arc,

@@ -72,7 +72,7 @@ describe('final ball safety Route (issue #18)', () => {
   });
 
   it('prices a finish with an intended scratch from actual deviations', () => {
-    const route = finalSafetyRoute(vec(4, 25), vec(8, 20), INTERMEDIATE)!;
+    const route = finalSafetyRoute(vec(54.5, 31), vec(47, 40), INTERMEDIATE)!;
     expect(route).not.toBeNull();
     expect(route.noScratch).toBeLessThan(0.5);
   });
@@ -80,12 +80,12 @@ describe('final ball safety Route (issue #18)', () => {
   it('folds the final-leg scratch risk into the reported run-out probability', () => {
     // Solve the single-ball leg from the forced-scratch cue placement so the
     // arrival position is fixed (the multi-ball solver would route around it).
-    const layout: Layout = { seed: 0, balls: [{ num: 9, pos: vec(8, 20) }] };
-    const pattern = solveFromCue(layout, INTERMEDIATE, 0, vec(4, 25))!;
+    const layout: Layout = { seed: 0, balls: [{ num: 9, pos: vec(47, 40) }] };
+    const pattern = solveFromCue(layout, INTERMEDIATE, 0, vec(54.5, 31))!;
     expect(pattern).not.toBeNull();
     expect(pattern.shots).toHaveLength(1);
     const nine = pattern.shots[0];
-    const route = finalSafetyRoute(vec(4, 25), vec(8, 20), INTERMEDIATE, true)!;
+    const route = finalSafetyRoute(vec(54.5, 31), vec(47, 40), INTERMEDIATE, true)!;
     expect(nine.type).toBe(route.type);
     expect(nine.pocket.id).toBe(route.pocket.id);
 

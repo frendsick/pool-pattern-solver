@@ -29,14 +29,15 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
 | `stroke.ts` | 128 | Cue-ball speed and spin from launch to contact, inverse stroke and tip limits. | None |
 | `cushion.ts` | 71 | Cushion impulse, roll-out and sidespin decay between contacts. | `geometry`, `stroke`, `table` |
 | `pocket.ts` | 89 | Jaw openings, shelf depth, selected mouth target and scratch checks. | `geometry`, `stroke`, `table` |
-| `shots.ts` | 592 | Shot Types, stroke verification, 30°-rule carom path, power and distance traces, obstacle and scratch clearance (ADR-0001/0003/0007). | `cushion`, `geometry`, `pocket`, `stroke`, `table` |
-| `skill.ts` | 609 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `INTERMEDIATE` is the shipped profile. | `geometry`, `pocket`, `shots`, `stroke`, `table` |
-| `execution.ts` | 127 | Joint pot, scratch and position probabilities from sampled strokes. | `geometry`, `pocket`, `shots`, `skill`, `stroke`, `table` |
-| `zone.ts` | 695 | Position Window: the `zoneValue` scoring field + `zonePolygons` render approximation. `zoneContext`, `zonePeak`, `zoneBar`, rail-band/proximity logic. | `geometry`, `table`, `shots`, `skill` |
+| `shots.ts` | 608 | Shot Types, stroke verification, 30°-rule carom path, power and distance traces, obstacle and scratch clearance (ADR-0001/0003/0007). | `cushion`, `geometry`, `pocket`, `stroke`, `table` |
+| `throw.ts` | 122 | Systematic throw at contact and the corrected ghost for each stroke. | `cushion`, `geometry`, `shots`, `stroke` |
+| `skill.ts` | 599 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `INTERMEDIATE` is the shipped profile. | `geometry`, `pocket`, `shots`, `stroke`, `table` |
+| `execution.ts` | 130 | Joint pot, scratch and position probabilities from sampled strokes. | `cushion`, `geometry`, `pocket`, `shots`, `skill`, `stroke`, `table`, `throw` |
+| `zone.ts` | 729 | Position Window: the `zoneValue` scoring field + `zonePolygons` render approximation. `zoneContext`, `zonePeak`, `zoneBar`, rail-band/proximity logic. | `geometry`, `shots`, `skill`, `table`, `throw` |
 | `value.ts` | 166 | Backward value surfaces (ADR-0004): `V_k` rasters built from the 9 down, the shared onward-control gate (`gateFor`, `surfacesForLayout`, `zoneInputsForBall`). | `geometry`, `table`, `skill`, `zone` |
-| `route.ts` | 774 | Route proposals, `evaluateRoute`, `recoveryValue` and `finalSafetyRoute`. | `execution`, `geometry`, `pocket`, `shots`, `skill`, `stroke`(types), `table`, `value`, `zone` |
+| `route.ts` | 768 | Route proposals, `evaluateRoute`, `recoveryValue` and `finalSafetyRoute`. | `execution`, `geometry`, `pocket`, `shots`, `skill`, `stroke`(types), `table`, `throw`, `value`, `zone` |
 | `seed.ts` | 187 | Ball-in-hand seeds: angle×distance grid per pocket + shotline-aligned `alignedCuts`. Produces the beam search's `initialNodes`. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `solver`(types) |
-| `solver.ts` | 581 | Beam search over Patterns. `solve`, `solveFromCue`, `previewLegFromCue`, `expandNodes`, `finalize`. The orchestrator. | `explain`, `geometry`, `pocket`, `route`, `seed`, `shots`, `skill`, `stroke`(types), `table`, `value`, `zone` |
+| `solver.ts` | 586 | Beam search over Patterns. `solve`, `solveFromCue`, `previewLegFromCue`, `expandNodes`, `finalize`. The orchestrator. | `explain`, `geometry`, `pocket`, `route`, `seed`, `shots`, `skill`, `stroke`, `table`, `value`, `zone` |
 | `explain.ts` | 65 | Turns a `PlannedShot` into one human-readable sentence. | `geometry`, `shots`, `skill`, `solver`(types) |
 | `generator.ts` | 110 | Solver-validated layout generation: rejection-sample positions, `solve`, accept on score. `mulberry32` seeded RNG. | `geometry`, `table`, `skill`, `solver`, `shots` |
 | `generator.worker.ts` | 9 | Runs the existing generator in a Web Worker. | `generator`, `generation` |
@@ -134,6 +135,7 @@ scoring each leg against those backward surfaces.
  │       │       │                 Held to best pocket's 80% bar (strict),
  │       │       │                 per-pocket fallback only if nothing clears.
  │       │       ▼
+ │       │  tracePot()             correct the contact for throw       [throw.ts]
  │       │  top EVAL_CAP candidates:
  │       │     evaluateRoute()     price sampled strokes                [route.ts]
  │       │     evaluateStroke()    aim, speed and both tip offsets      [execution.ts]

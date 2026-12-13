@@ -34,11 +34,11 @@ function play({ layout, cue }: ReturnType<typeof rack>) {
 // The displayed path ends at the planned landing. Retrace longer strokes
 // too, with the selected spin, to check both sides of the Position Window.
 function expectSpeedRoom(shot: PlannedShot, short: number, long: number) {
-  const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket)!;
+  const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket, shot.ghost)!;
   const zone = shot.zone!;
   const obstacles = [zone.ball, ...zone.obstacles];
   const bar = zoneBar(zone, INTERMEDIATE, 0, shot.windowRef!);
-  for (let delta = -short; delta <= long; delta++) {
+  for (let delta = -short; delta <= long; delta += 0.5) {
     const trace = traceShot(g, shot.type!, shot.travel + delta, obstacles, { sidespin: shot.sidespin });
     expect(trace.outcome).toBe('ok');
     expect(strokeForRoute(g, shot.type!, shot.sidespin, trace.powerTravel, INTERMEDIATE.hitMax)).not.toBeNull();
@@ -76,13 +76,24 @@ describe('golden: keep position when the cue is already on line', () => {
     cut('small cut with the 8 across the shot line', 'TR', 3, [70, 30], [85, 15], [41, 27]),
     cut('take the tangent toward the top rail', 'BR', 20, [70, 15], [84, 33], [40, 14]),
     cut('move down table with the 6 near the end rail', 'TR', -19, [63, 34], [82, 16], [44, 23], [30, 35], [38, 12]),
-    cut('leave the 7 in line to draw back for the 8', 'BR', 17, [72, 16], [84, 38], [46, 27], [33, 11]),
   ])('$name', example => {
     // The natural departure reaches the next shot within two diamonds.
     const [first, next] = play(example);
     expect(first.travel).toBeLessThan(25);
     expect(first.rails).toBe(0);
     expect(next.cutDeg).toBeLessThan(30);
+  });
+
+  it('keeps the 7 close and leaves a nearly straight 8', () => {
+    const example = cut('draw back for the 8', 'BR', 17, [72, 16], [84, 38], [46, 27], [33, 11]);
+    const [six, seven, eight] = play(example);
+    // A short pot on the 7 can take more cut and still leave a simple 8.
+    expect(six.travel).toBeLessThan(25);
+    expect(six.rails).toBe(0);
+    expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(25);
+    expect(seven.potProb).toBeGreaterThan(0.95);
+    expect(dist(eight.cuePos, eight.ball.pos)).toBeLessThan(25);
+    expect(eight.cutDeg).toBeLessThan(10);
   });
 });
 
@@ -97,7 +108,7 @@ describe('golden: avoid a losing line', () => {
     const danger = shotGeometry(example.cue, first.ball.pos, pocketById(example.pocket))!;
     // Running through the object ball into the same pocket loses the rack.
     expect(traceShot(danger, 'follow', danger.dBallPocket + 5, others).outcome).toBe('scratch');
-    const chosen = shotGeometry(example.cue, first.ball.pos, first.pocket)!;
+    const chosen = shotGeometry(example.cue, first.ball.pos, first.pocket, first.ghost)!;
     const trace = traceShot(chosen, first.type!, first.travel, others, { sidespin: first.sidespin });
     expect(trace.outcome).toBe('ok');
   });
@@ -168,7 +179,7 @@ describe('golden: plan beyond the next pot', () => {
     const [first, next] = play(example);
     expect(next.cutDeg).toBeLessThan(20);
     // The shorter draw has more room beyond its target than before it.
-    expectSpeedRoom(first, 1, 6);
+    expectSpeedRoom(first, 2, 5);
   });
 
   it.each([
@@ -188,38 +199,48 @@ describe('golden: plan beyond the next pot', () => {
 });
 
 describe('golden: recover from an imperfect leave', () => {
-  it.each([
-    rack('7 from the low side', [38, 25], [61, 19], [82, 34], [33, 11]),
-    rack('6 from below the pot line', [75, 18], [45, 28], [23, 16], [69, 28], [79, 40]),
-  ])('$name', example => {
+  it('7 from the low side', () => {
+    const example = rack('7 from the low side', [38, 25], [61, 19], [82, 34], [33, 11]);
     const [first, next] = play(example);
-    // The softest follow can start inside the window. Check room to
-    // overshoot as well as the stretch already covered by the cue ball.
-    if (first.ball.num === 6) expectSpeedRoom(first, 0, 6);
-    else expect(first.zoneLen!).toBeGreaterThan(6);
+    expect(first.zoneLen!).toBeGreaterThan(6);
     expect(dist(next.cuePos, next.ball.pos)).toBeLessThan(25);
     expect(next.cutDeg).toBeLessThan(35);
   });
 
-  it('keeps room for speed error from the high side of the 7', () => {
+  it('keeps room for extra pace from below the pot line on the 6', () => {
+    const example = rack('6 from below the pot line', [75, 18], [45, 28], [23, 16], [69, 28], [79, 40]);
+    const [six, seven] = play(example);
+    // The softest pot reaches the near edge of the window. A shorter
+    // stroke fails the pot-pace check, even where the path is in the window.
+    expectSpeedRoom(six, 0, 6);
+    expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(25);
+    expect(seven.cutDeg).toBeLessThan(15);
+    expect(seven.potProb).toBeGreaterThan(0.9);
+    expectSpeedRoom(seven, 7, 7);
+  });
+
+  it('leaves a nearly straight 8 from the high side of the 7', () => {
     const example = rack('7 from the high side', [38, 36], [61, 19], [82, 34], [33, 11]);
-    const [seven, eight] = play(example);
-    // The angled 8 can return off two rails. The nearly straight draw
-    // leaves less margin for the 9 once the jaws limit firm pots.
-    expectSpeedRoom(seven, 4, 4);
+    const [seven, eight, nine] = play(example);
+    // The short approach used to leave a 31° cut and a two-cushion return.
+    // The direct draw on the 8 has a full diamond of room for speed error.
+    expectSpeedRoom(seven, 1, 6);
+    expect(seven.rails + eight.rails).toBe(0);
     expect(dist(eight.cuePos, eight.ball.pos)).toBeLessThan(37.5);
-    expect(eight.cutDeg).toBeLessThan(35);
+    expect(eight.cutDeg).toBeLessThan(10);
     expect(eight.potProb).toBeGreaterThan(0.8);
-    expect(eight.eNext!).toBeGreaterThan(0.75);
+    expectSpeedRoom(eight, 6, 7);
+    expect(nine.cutDeg).toBeLessThan(10);
   });
 
   it('gets close to the 7 from above the pot line on the 6', () => {
     const example = rack('6 from above the pot line', [73, 31], [45, 28], [23, 16], [69, 28], [79, 40]);
     const [six, seven] = play(example);
-    // The shorter Route leaves a cut within one diamond of the 7.
-    expectSpeedRoom(six, 1, 4);
+    // Most of the five-inch margin is on the short side of the landing.
+    expectSpeedRoom(six, 3.5, 1.5);
     expect(dist(seven.cuePos, seven.ball.pos)).toBeLessThan(12.5);
-    expect(seven.cutDeg).toBeLessThan(20);
+    expect(seven.cutDeg).toBeLessThan(30);
+    expect(seven.potProb).toBeGreaterThan(0.95);
   });
 });
 

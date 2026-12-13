@@ -77,3 +77,13 @@ odd explanations before the safety value is well calibrated.
   physics.
 - ADR-0001 remains accepted for the idealized cue-ball model and the rejection
   of a physics engine. This ADR amends only its deferred-sidespin limitation.
+
+## Amendment for [#56](https://github.com/frendsick/pool-pattern-solver/issues/56)
+
+The [throw correction](../solver-guide.md#shot-physics) now changes the
+line of centers needed to pot the ball. Recalculate the cue-ball Route
+from that contact and use the same friction model for execution samples.
+We retain the analytic tangent and roll model for cue-ball separation.
+Revisit spin transfer between balls if measured caroms show that moving
+the contact alone leaves a systematic error. Direct and final Routes
+still use no sidespin.

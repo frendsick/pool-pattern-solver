@@ -1,4 +1,5 @@
-import { add, cross, dot, len, scale, sub, type Vec } from './geometry';
+import { decaySpin } from './cushion';
+import { cross, dot, len, rotate, sub, type Vec } from './geometry';
 import { sampledPocketAngles } from './pocket';
 import {
   pocketPace, shotWithAimError, SLIDING_DISTANCE_SHARE, traceContact,
@@ -7,6 +8,7 @@ import {
 import { aimError, pocketMargin, potWithThrow, type SkillProfile } from './skill';
 import { contactAt, launchSpin, rollingEnergy, rollingSpeed, TIP_LIMIT, type Stroke } from './stroke';
 import { BALL_R } from './table';
+import { throwAngle } from './throw';
 
 // Four-point Gauss-Hermite rule for a standard normal aim error.
 const ROOT = Math.sqrt(6);
@@ -49,8 +51,7 @@ export function evaluateStroke(
   g: ShotGeometry, type: ShotType, sidespin: Sidespin, stroke: Stroke, obstacles: Vec[],
   skill: SkillProfile, fromHand: boolean, leaveValue?: (position: Vec) => number,
 ) {
-  const cue = sub(g.ghost, scale(g.cueDir, g.dCueGhost));
-  const ball = add(g.ghost, scale(g.aim, 2 * BALL_R));
+  const { cue, ball } = g;
   const soft = pocketMargin(g, g.pocket, skill)?.(pocketPace(g));
   const clear = clearAngles(ball, g.aim, g.dBallPocket, obstacles);
   // Use the nominal contact distance to place the nodes. An obstacle
@@ -89,7 +90,7 @@ export function evaluateStroke(
     const angle = bounded ? sign * edge * fraction : z * spread * aimSigma;
     const actual = shotWithAimError(g, cue, ball, angle, obstacles);
     if (!actual) continue;
-    const error = Math.atan2(cross(g.aim, actual.aim), dot(g.aim, actual.aim));
+    const offsetAngle = Math.atan2(cross(g.aim, actual.normal), dot(g.aim, actual.normal));
     const share = SLIDING_DISTANCE_SHARE * Math.cos(actual.cut) ** 2;
     const aimMass = bounded
       ? edge / (2 * aimSigma * Math.sqrt(2 * Math.PI)) * Math.exp(-0.5 * (angle / aimSigma) ** 2)
@@ -107,7 +108,10 @@ export function evaluateStroke(
         const impact = contactAt({ speed, height: height / limit }, actual.dCueGhost);
         if (!impact) continue;
         const rollout = rollingEnergy(impact.speed) * share;
-        const gap = sampledPocketAngles(g.pocket, ball, actual.aim, rollout);
+        const spin = launchSpin(0, offset / (limit * TIP_LIMIT)).spin * speed;
+        const deflection = throwAngle(actual, impact.speed, impact.roll, decaySpin(spin, impact.loss, 0));
+        const error = offsetAngle + deflection;
+        const gap = sampledPocketAngles(g.pocket, ball, rotate(actual.normal, deflection), rollout);
         if (!gap) continue;
         // Express obstacle limits relative to the sampled line too.
         const left = Math.min(clear.left - error, gap.left);
@@ -115,7 +119,6 @@ export function evaluateStroke(
         const made = aimMass / 4 * potWithThrow(left, right, 0, skill.throwSigma);
         if (made <= 0) continue;
         pot += made;
-        const spin = launchSpin(0, offset / (limit * TIP_LIMIT)).spin * speed;
         const trace = traceContact(actual, impact, spin, obstacles);
         if (trace.outcome !== 'ok') continue;
         safe += made;

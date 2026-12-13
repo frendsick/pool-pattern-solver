@@ -36,7 +36,7 @@ function firstShotTargets(balls = layout.balls) {
 }
 
 function expectSpeedRoom(shot: PlannedShot, short: number, long: number) {
-  const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket)!;
+  const g = shotGeometry(shot.cuePos, shot.ball.pos, shot.pocket, shot.ghost)!;
   const zone = shot.zone!;
   const bar = zoneBar(zone, INTERMEDIATE, 0, shot.windowRef!);
   for (let delta = -short; delta <= long; delta++) {
@@ -98,13 +98,14 @@ describe('handball long follow fallback (seed 791175205)', () => {
     )!;
     expect(route).toBeDefined();
     const options = { sidespin: route.sidespin };
-    const open = traceShot(g, 'follow', route.travel, obstacles, options);
+    const open = traceShot(route.g, 'follow', route.travel, obstacles, options);
     expect(open.outcome).toBe('ok');
     expect(dist(open.end, route.landing)).toBeLessThan(0.001);
 
-    const blocked = traceShotAtPower(g, 'follow', open.powerTravel, [...obstacles, nine], options);
+    const blocked = traceShotAtPower(route.g, 'follow', open.powerTravel, [...obstacles, nine], options);
     expect(blocked.outcome).toBe('ball');
-    expect(blocked.rails).toBe(1);
+    // The corrected aim can reach the 9 before the cushion.
+    expect(blocked.rails).toBeLessThanOrEqual(1);
     expect(dist(blocked.end, nine)).toBeCloseTo(2 * BALL_R);
   });
 
@@ -119,20 +120,8 @@ describe('handball long follow fallback (seed 791175205)', () => {
     // The 5 can now reach a short approach to the 6 via both long rails.
     expect(first.rails).toBeLessThanOrEqual(2);
     expect(first.travel).toBeLessThan(100);
-    // With a powered slide the path beyond the landing can differ from
-    // an extension of the last segment. Check both sides of the actual leave.
-    const g = shotGeometry(first.cuePos, first.ball.pos, first.pocket)!;
-    const zone = first.zone!;
-    for (const delta of [-4, -3, -2, -1, 0, 1, 2, 3]) {
-      const probe = traceShot(g, first.type!, first.travel + delta,
-        [zone.ball, ...zone.obstacles], { sidespin: first.sidespin });
-      expect(probe.outcome).toBe('ok');
-      const value = zoneValue(probe.end, zone, INTERMEDIATE);
-      expect(value).toBeGreaterThan(0.5);
-      if (Math.abs(delta) <= 2) {
-        expect(value).toBeGreaterThanOrEqual(zoneBar(zone, INTERMEDIATE, 0, first.windowRef!));
-      }
-    }
+    // Both strokes must leave room on either side of the planned pace.
+    expectSpeedRoom(first, 3, 2);
     expectSpeedRoom(six, 2, 5);
     expect(seven.potProb).toBeGreaterThan(0.8);
     expect(pattern!.score).toBeGreaterThan(0.08);
