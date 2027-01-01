@@ -5,7 +5,7 @@ import { packPuzzle, unpackPuzzle } from '../src/generation';
 import { dist, distPointSegment, norm, rotate, scale, sub, vec } from '../src/geometry';
 import { buildPlayback } from '../src/playback';
 import { aimAt, pocketAngles, sampledPocketAngles } from '../src/pocket';
-import { evaluateRoute, finalSafetyRoute, routeCandidates, zoneTargets } from '../src/route';
+import { evaluateRoute, recoveryValue, routeCandidates, zoneTargets } from '../src/route';
 import { sceneForStep } from '../src/scene';
 import {
   minCueTravel, objectTravel, POCKET_PACE, shotGeometry, strokeForRoute, tracePathAtPower,
@@ -142,8 +142,8 @@ it('gives up pot margin to draw off line and replays the chosen aim after worker
   const centered = routeCandidates(straight, [nine], targets, INTERMEDIATE, false);
   expect(centered.length).toBeGreaterThan(0);
   for (const route of centered) {
-    const result = evaluateRoute(straight, route, [nine], INTERMEDIATE, true,
-      leave => finalSafetyRoute(leave, nine, INTERMEDIATE)?.value ?? 0);
+    const leaveValue = recoveryValue(route.landing, route.zc, targets, INTERMEDIATE);
+    const result = evaluateRoute(straight, route, [nine], INTERMEDIATE, true, leaveValue);
     expect(pattern.score).toBeGreaterThan(result.pot * result.position);
   }
 

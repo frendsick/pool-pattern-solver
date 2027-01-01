@@ -3,17 +3,16 @@
 // ball within the position window — maximum draw included — rather than
 // settling for a comfortable touch near the window's entry. Not to the
 // literal window edge: as close as possible while leaving margin for error
-// (the landing-spread quadrature prices that margin). A half-table shot on
+// (stroke samples price that margin). A half-table shot on
 // the 9 is missable; half a meter closer it effectively is not.
 
 import { describe, it, expect } from 'vitest';
 import { vec, dist } from '../src/geometry';
-import { pocketById, POCKETS, Layout } from '../src/table';
+import { pocketById, Layout } from '../src/table';
 import { ShotType, shotGeometry } from '../src/shots';
 import { INTERMEDIATE, routeReliability } from '../src/skill';
-import { evaluateRoute, routeCandidates } from '../src/route';
+import { evaluateRoute, recoveryValue, routeCandidates, zoneTargets } from '../src/route';
 import { solve, solveFromCue } from '../src/solver';
-import { zoneContext, zoneValue } from '../src/zone';
 
 describe('a short draw is a reliable shot', () => {
   it('eases below ~1 m but draw stays the toughest type at any distance', () => {
@@ -33,18 +32,20 @@ describe('golden: easy short 8 ball, 9 far up-table (2026-06-12 round 10)', () =
   const pocket = pocketById('BL');
   const cue = vec(39.7, 31.5); // ~16 deg cut, ~20" cue-to-ghost: easy + short
 
-  /** Best route value with the same candidates and pricing as the solver. */
+  const layout: Layout = {
+    seed: 0,
+    balls: [{ num: 8, pos: ball8 }, { num: 9, pos: ball9 }],
+  };
+
+  // Use lenient proposals so both direct strokes compete on full-search pricing.
   function bestDirectRoute(type: ShotType) {
     const g = shotGeometry(cue, ball8, pocket)!;
-    const zones = POCKETS.map((p) => zoneContext(ball9, p, [])).filter(
-      (z) => z.ballPathClear,
-    );
-    const targets = zones.map(zc => ({ pocket: zc.pocket, zc, zcPot: zc }));
+    const targets = zoneTargets(layout.balls, 1, [], INTERMEDIATE);
     let best = { e: 0, landing: g.ghost };
     for (const c of routeCandidates(g, [ball9], targets, INTERMEDIATE, true)) {
       if (c.type !== type || c.rails !== 0) continue;
-      const e = evaluateRoute(g, c, [ball9], INTERMEDIATE, true,
-        leave => zoneValue(leave, c.zc, INTERMEDIATE)).factor;
+      const leaveValue = recoveryValue(c.landing, c.zc, targets, INTERMEDIATE);
+      const e = evaluateRoute(g, c, [ball9], INTERMEDIATE, true, leaveValue).factor;
       if (e > best.e) best = { e, landing: c.landing };
     }
     return best;
@@ -63,11 +64,6 @@ describe('golden: easy short 8 ball, 9 far up-table (2026-06-12 round 10)', () =
     // aggressive, but with margin: never on top of the 9
     expect(dist(draw.landing, ball9)).toBeGreaterThan(10);
   });
-
-  const layout: Layout = {
-    seed: 0,
-    balls: [{ num: 8, pos: ball8 }, { num: 9, pos: ball9 }],
-  };
 
   it('keeps a close leave when rail routes also compete from the fixed cue', () => {
     const pattern = solveFromCue(layout, INTERMEDIATE, 0, cue)!;
