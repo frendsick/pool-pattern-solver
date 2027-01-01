@@ -2,8 +2,9 @@ import { shotInstruction, shotName } from './instruction';
 import { SKILL_PROFILES } from './skill';
 import type { SkillLevel } from './skill';
 import type { GeneratedPuzzle } from './generator';
-import { editCue, unpackPuzzle } from './generation';
-import type { CuePlacement, GenerationRequest, PuzzleMessage } from './generation';
+import { editCue, type CuePlacement } from './continuation';
+import { unpackPuzzle } from './generation';
+import type { GenerationRequest, PuzzleMessage } from './generation';
 import { Vec, dist } from './geometry';
 import { BALL_R, TABLE_W, TABLE_H } from './table';
 import { previewLegFromCue } from './solver';
@@ -428,7 +429,8 @@ function clampedOpeningCue(p: Vec): Vec {
 
 function commitPlacement(index: number, cue: Vec): boolean {
   if (!puzzle || !activePattern) return false;
-  const edited = editCue(puzzle, SKILL_PROFILES[level], activePattern, placements, { index, cue });
+  const current = { pattern: activePattern, placements };
+  const edited = editCue(puzzle.layout, SKILL_PROFILES[level], current, { index, cue });
   if (!edited) return false;
   placements = edited.placements;
   activePattern = edited.pattern;

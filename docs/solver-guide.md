@@ -637,6 +637,26 @@ Generation parameters affect the distribution of layouts and may hide or
 expose solver weaknesses. They do not change how a fixed layout is solved,
 except by deciding whether that layout is presented.
 
+### Alternative Leave probability
+
+`editCue` in [src/continuation.ts](../src/continuation.ts) uses
+`solveFromCue` and the cached backward surfaces. Only the shot from the
+selected leave gets exact-placement accuracy. Later shots use normal
+arrival uncertainty, as specified in [ADR-0005](./adr/0005-cue-ball-drag-continuation.md).
+
+On each fork, keep the shots before the selected ball. Solve from the
+active Pattern's cue position on that ball to estimate the old continuation.
+Divide the active Run-out Probability by that estimate to retain the
+prefix. Use a prefix of one if the old continuation fails or scores zero.
+Multiply by the new continuation's probability and clamp the result to
+the range from zero to one. A failed replacement leaves the Pattern intact.
+
+Repeat this calculation against the active Pattern even when returning to
+an earlier ball. A later choice can therefore affect the retained estimate.
+Discard superseded placements for future profile changes. A profile change
+starts from the new solver Pattern and reapplies only the remaining choices
+in shot order. An opening placement replaces the whole Pattern.
+
 ### UI And Presentation Parameters
 
 These parameters do not usually change the solver's choice for a fixed layout,
@@ -655,11 +675,10 @@ but they affect how users reach and inspect solver decisions:
   clamp to the previous shot's Position Window and preview the current leg.
   The hash tracks which profile generated the balls separately from the
   selected profile because the acceptance test depends on the player.
-- [src/generation.ts](../src/generation.ts) solves from each exact cue
-  placement with `solveFromCue`. Earlier shots remain as history. During a
-  profile change, each Alternative Leave must still be inside the new
-  Position Window. A failed opening placement or profile switch keeps
-  the current Pattern and step and shows a short failure caption.
+- [src/generation.ts](../src/generation.ts) replays placements through
+  `editCue` on a profile change. Each Alternative Leave must still be inside
+  the new Position Window. A failed switch keeps the previous profile,
+  Pattern and step.
 - [src/scene.ts](../src/scene.ts): step semantics, zone display radius,
   primary-zone cap from `windowRef`, and second-choice pocket expansion. Reads
   the resolved `PlannedShot.zone` (and its own obstacles/gate for the alternate

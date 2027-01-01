@@ -42,13 +42,14 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
 | `explain.ts` | 85 | Explains the stroke, cue setup and position play. | `geometry`, `instruction`, `shots`, `skill`, `solver`(types) |
 | `generator.ts` | 110 | Solver-validated layout generation: rejection-sample positions, `solve`, accept on score. `mulberry32` seeded RNG. | `geometry`, `table`, `skill`, `solver`, `shots` |
 | `generator.worker.ts` | 6 | Solves generation and profile change requests in a Web Worker. | `generation` |
-| `generation.ts` | 153 | Generates or solves a Layout, reapplies cue placements, and transfers Patterns and backward grids. | `generator`, `geometry`, `interaction`, `scene`, `skill`, `solver`, `table`(types), `value` |
+| `continuation.ts` | 40 | `editCue` applies an exact placement, retains shot history and composes Run-out Probability (ADR-0005). | `geometry`, `skill`(types), `solver`, `table`(types) |
+| `generation.ts` | 115 | Generates or solves a Layout, reapplies cue placements, and transfers Patterns and backward grids. | `continuation`, `generator`, `geometry`, `interaction`, `scene`, `skill`, `solver`, `table`(types), `value` |
 | `interaction.ts` | 102 | Hit-testing & clamping for drag: point-in-polygon, legal cue position, `wholeTablePolygon`. | `geometry`, `table` |
 | `scene.ts` | 162 | Builds a `Scene` (one Pattern step) for the renderer: gathers window polygons, paths, ghosts. Shared by app and snapshot tool. | `geometry`, `table`, `skill`, `solver`, `zone`, `render`, `interaction` |
 | `render.ts` | 265 | Pure SVG renderer + `svgToTablePoint` inverse mapping. No DOM events. | `geometry`, `table` |
 | `playback.ts` | 163 | Kinematic shot replay (ADR-0006): maps animation time `t` to ball positions along the solver's already-traced geometry under one rolling-friction constant. Pure, no DOM/time. | `geometry`, `shots`, `solver`(types), `stroke` |
 | `instruction.ts` | 63 | Shot names, cue setup, cut direction and cue-ball travel for practice controls. | `geometry`, `shots`, `solver`(types), `stroke` |
-| `main.ts` | 656 | App entry: DOM wiring, puzzle lifecycle, step navigation, drag handlers (opening cue + alternative leave), the per-shot `requestAnimationFrame` playback loop, calls scene/render. | `generation`, `generator`(types), `geometry`, `instruction`, `interaction`, `playback`, `render`, `scene`, `skill`, `solver`, `table` |
+| `main.ts` | 658 | App entry: DOM wiring, puzzle lifecycle, step navigation, drag handlers (opening cue + alternative leave), the per-shot `requestAnimationFrame` playback loop, calls scene/render. | `continuation`, `generation`, `generator`(types), `geometry`, `instruction`, `interaction`, `playback`, `render`, `scene`, `skill`, `solver`, `table` |
 
 ### Dependency layering
 
@@ -71,8 +72,8 @@ execution ─► route              (route candidates + scoring)
             ╱   │
         seed    │
             ╲   │
-            solver              (beam-search orchestrator) ── explain
-            │
+            solver ── explain   (beam-search orchestrator)
+            ├──── continuation  (cue edits and profile replay)
         generator
         (build layout)
             │
@@ -242,11 +243,12 @@ main.ts (DOM ready)
        of animation and the snapshot tool is unaffected.
 
    Interaction (drag):                              [interaction.ts + main.ts]
-     • Opening cue drag  ─► legalCuePosition() + solveFromCue(..., 0, cue)
-            re-solves the whole Pattern from a player-placed ball in hand.
-     • Alternative-leave drag (mid-rack) ─► clamp to drawn window,
-            live previewLegFromCue() while dragging, on release
-            solveFromCue() re-solves the remainder (forks the Pattern).
+     • Opening cue drag ─► validate Ball in Hand with legalCuePosition().
+     • Alternative Leave ─► clamp to the drawn Position Window and
+            preview the current leg with previewLegFromCue().
+     • Release after movement ─► editCue() in continuation.ts uses
+            solveFromCue() from the selected ball. Only a successful
+            continuation replaces the active Pattern and placement history.
      svgToTablePoint() maps pointer px → table inches (render.ts inverse).
 ```
 

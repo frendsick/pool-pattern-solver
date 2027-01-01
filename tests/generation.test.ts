@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import * as generator from '../src/generator';
 import { vec } from '../src/geometry';
-import { editCue, packPuzzle, solveRequest, unpackPuzzle } from '../src/generation';
+import { packPuzzle, solveRequest, unpackPuzzle } from '../src/generation';
 import { clampCuePosition, pointInPolygons } from '../src/interaction';
 import { originWindowForStep, sceneForStep } from '../src/scene';
 import { ADVANCED, INTERMEDIATE, PROFESSIONAL } from '../src/skill';
@@ -94,20 +94,6 @@ it('rejects a switch if the new Route puts an Alternative Leave outside its Posi
   expect(solveFromCue(layout, PROFESSIONAL, 1, cue)).not.toBeNull();
   const placements = [{ index: 1, cue }];
   expect(solveRequest({ layout, skill: 'professional', placements })).toBeNull();
-});
-
-it('discards later leaves and their probability when revisiting an earlier shot', () => {
-  const layout = threeBalls();
-  const pattern = solve(layout, PROFESSIONAL)!;
-  const puzzle = { layout, pattern };
-  const nine = { index: 2, cue: vec(11, 25) };
-  const eight = { index: 1, cue: vec(67, 39) };
-  const later = editCue(puzzle, PROFESSIONAL, pattern, [], nine)!;
-  const earlier = editCue(puzzle, PROFESSIONAL, later.pattern, later.placements, eight)!;
-  const direct = editCue(puzzle, PROFESSIONAL, pattern, [], eight)!;
-  expect(earlier.placements).toEqual([eight]);
-  expect(earlier.pattern.shots.map(s => s.cuePos)).toEqual(direct.pattern.shots.map(s => s.cuePos));
-  expect(earlier.pattern.score).toBe(direct.pattern.score);
 });
 
 it('accepts a leave on the shared boundary of both Position Windows', () => {
