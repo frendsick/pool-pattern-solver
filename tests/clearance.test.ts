@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { approachDeflection, cueClearance, cueElevation, launchLimit } from '../src/clearance';
 import { evaluateStroke } from '../src/execution';
-import { add, dist, scale, sub, vec, type Vec } from '../src/geometry';
+import { add, dist, norm, scale, sub, vec, type Vec } from '../src/geometry';
 import { finalSafetyRoute } from '../src/route';
 import { minStrokeTravel, shotGeometry, strokeForRoute } from '../src/shots';
 import { elevationReliability, INTERMEDIATE, routeEase } from '../src/skill';
 import { initialNodes, solveFromCue } from '../src/solver';
 import { contactAt, rollingEnergy } from '../src/stroke';
-import { MIN_Y, pocketById } from '../src/table';
+import { BALL_R, MIN_Y, pocketById } from '../src/table';
 import { potGeometry, tracePot } from '../src/throw';
 import { recoveryControl, zoneContext, zoneValue } from '../src/zone';
 
@@ -70,6 +70,28 @@ describe('cueing over a ball', () => {
     expect(opening).toMatchObject({ type: 'follow', pocket: top });
     expect(opening.stroke.elevation).toBeGreaterThan(20 * Math.PI / 180);
     expect(opening.stroke.speed).toBeLessThan(1);
+  });
+
+  it('moves off a straight stop on the 7 when the 9 would obstruct the stroke on the 8', () => {
+    const stop = vec(50, 14.75);
+    const line = norm(sub(pocketById('BR').target, stop));
+    const seven = add(stop, scale(line, 2 * BALL_R));
+    const start = sub(stop, scale(line, 10));
+    function play(gap: number) {
+      const nine = vec(stop.x, stop.y - 2 * BALL_R - gap);
+      const balls = [{ num: 7, pos: seven }, ...layout(nine).balls];
+      return solveFromCue({ seed: 0, balls }, INTERMEDIATE, 0, start)!.shots;
+    }
+
+    const [open] = play(9);
+    expect(open.type).toBe('stop');
+    expect(dist(open.landing!, stop)).toBeLessThan(1e-6);
+
+    const [, next, last] = play(0.15);
+    const shot = shotGeometry(next.cuePos, eight, next.pocket, next.ghost)!;
+    const clearance = cueClearance(shot, [last.ball.pos], next.sidespin, next.stroke.aimAdjustment);
+    expect(dist(next.cuePos, stop)).toBeGreaterThan(BALL_R);
+    expect(clearance?.bridge ?? 0).toBe(0);
   });
 
   it('rejects inaccessible tip and speed in execution from hand and on arrival', () => {
