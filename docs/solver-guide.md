@@ -681,7 +681,8 @@ but they affect how users reach and inspect solver decisions:
 - [src/generation.ts](../src/generation.ts) replays placements through
   `editCue` on a profile change. Each Alternative Leave must still be inside
   the new Position Window. A failed switch keeps the previous profile,
-  Pattern and step.
+  Pattern and step. Only a rejected placement prompts the player to reset
+  the cue.
 - [src/scene.ts](../src/scene.ts): step semantics, zone display radius,
   primary-zone cap from `windowRef`, and second-choice pocket expansion. Reads
   the resolved `PlannedShot.zone` (and its own obstacles/gate for the alternate

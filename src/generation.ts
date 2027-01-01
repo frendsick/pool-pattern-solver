@@ -25,6 +25,8 @@ export interface PuzzleMessage {
   surfaces: (ValueSurfaceData | null)[];
 }
 
+export type GenerationResult = PuzzleMessage | 'incompatible-placement' | 'unsolved';
+
 function replayPlacements(
   puzzle: GeneratedPuzzle,
   skill: SkillProfile,
@@ -47,7 +49,7 @@ function replayPlacements(
   return current.pattern;
 }
 
-export function solveRequest(request: GenerationRequest): PuzzleMessage | null {
+export function solveRequest(request: GenerationRequest): GenerationResult {
   const skill = SKILL_PROFILES[request.skill];
   let layout: Layout;
   if ('layout' in request) {
@@ -55,16 +57,16 @@ export function solveRequest(request: GenerationRequest): PuzzleMessage | null {
   } else {
     // The same seed can pass generation on different attempts for different players.
     const puzzle = generatePuzzle(request.seed, request.ballCount, SKILL_PROFILES[request.generated]);
-    if (!puzzle) return null;
+    if (!puzzle) return 'unsolved';
     if (request.generated === request.skill) return packPuzzle(puzzle, skill);
     layout = puzzle.layout;
   }
   const pattern = solve(layout, skill);
-  if (!pattern) return null;
+  if (!pattern) return 'unsolved';
   const puzzle: SolvedPuzzle = { layout, pattern };
   if ('placements' in request && request.placements.length) {
     const placed = replayPlacements(puzzle, skill, request.placements);
-    if (!placed) return null;
+    if (!placed) return 'incompatible-placement';
     puzzle.placed = placed;
   }
   return packPuzzle(puzzle, skill);

@@ -263,32 +263,32 @@ function requestPuzzle(request: GenerationRequest): void {
     const worker = new Worker(new URL('./generator.worker.ts', import.meta.url), { type: 'module' });
     generationWorker = worker;
     updateControls();
-    worker.onmessage = ({ data }: MessageEvent<PuzzleMessage | null>) => {
+    worker.onmessage = ({ data }: MessageEvent<GenerationResult>) => {
       if (generationWorker !== worker) return;
       finishGeneration(request.skill, data);
     };
     const fail = () => {
-      if (generationWorker === worker) finishGeneration(request.skill, null);
+      if (generationWorker === worker) finishGeneration(request.skill, 'worker-error');
     };
     worker.addEventListener('error', fail);
     worker.addEventListener('messageerror', fail);
     worker.postMessage(request);
   } catch {
-    finishGeneration(request.skill, null);
+    finishGeneration(request.skill, 'worker-error');
   }
 }
 
-function finishGeneration(skill: SkillLevel, message: PuzzleMessage | null): void {
+function finishGeneration(skill: SkillLevel, message: GenerationResult | 'worker-error'): void {
   generationWorker?.terminate();
   generationWorker = null;
   el.table.setAttribute('aria-busy', 'false');
-  if (!message) {
+  if (typeof message === 'string') {
     if (puzzle) {
       el.skill.value = level;
       const reset = step >= 2 ? 'Select All, then Reset cue' : 'Select Reset cue';
-      showStatus(placements.length
+      showStatus(message === 'incompatible-placement'
         ? `Could not keep your cue position with that profile. ${reset} before switching.`
-        : 'Could not solve this layout with that profile. Kept the previous pattern.');
+        : 'Could not switch profiles. Kept the previous pattern.');
     } else {
       updateControls();
       el.caption.textContent = 'Could not generate a playable layout. Choose New layout to try again.';
