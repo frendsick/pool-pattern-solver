@@ -3,8 +3,9 @@
 Run `npm ci` once, then `npx vite-node scripts/benchmark-patterns.ts` from
 the repository root. Compare revisions with the same
 [fixtures](../scripts/pattern-cases.ts). Each fixes the balls in inches from
-the bottom left. The solver uses the intermediate profile. No Layout
-generation or network access is involved.
+the bottom left. The report repeats the same cases for each
+[Skill Profile](./skill-profiles.md). It uses the recorded cue position or
+Ball in Hand as specified below. It runs offline without generating Layouts.
 
 Read the three sections separately. Only the controlled exercises have an
 acceptance count. A single professional runout establishes which Route the
@@ -54,6 +55,17 @@ player would accept. Keep all seven as observations. For example, on
 from the recorded two-cushion leave. Filler 5 differed by 14 inches despite
 a shorter, straighter pot on the 9. Neither distance settles which Route is
 better. Gomez 10 also raises a [cue clearance question](https://github.com/frendsick/pool-pattern-solver/issues/62).
+
+## Comparing Skill Profiles
+
+On Gomez 10 the intermediate and advanced profiles send the 9 to BL.
+The professional profile sends it to BS, as Gomez did. All three take
+a left cushion on the 8 where Gomez went directly. On Lechner 8 all
+three choose the side pocket for the 8 despite Lechner's corner pot.
+
+These comparisons show how the estimated cost of a shot affects the
+plan. The tracks give us one outcome per Layout. Estimating execution
+error requires repeated attempts at the same target.
 
 ## Controlled exercises
 

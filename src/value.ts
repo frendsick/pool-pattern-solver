@@ -3,7 +3,7 @@
 // position is for SHOOTING ball k counting everything that still has to
 // happen: pot of ball k, discounted by onward control measured against
 // V_{k+1}, which is itself gated by V_{k+2}, down to the pot-only surface of
-// the 9. Built by backward induction once per Layout; the route search, the
+// the 9. Built by backward induction for one Skill Profile. The route search, the
 // landing bars and the rendered windows all gate against the same surfaces
 // (ZoneContext.nextValue), so the window drawn for the 7 already excludes
 // spots from which the 8 is pottable but only into 8-on-9 dead positions.
@@ -14,9 +14,9 @@
 // normalized gate keeps the ZONE_RELATIVE philosophy — "can the cue ball
 // reach a spot near the BEST still available for the rest of the rack".
 //
-// Surfaces depend only on the Layout and the forced ball order, never on the
-// pattern being searched: every beam node, every quadrature sample and the
-// renderer share them via the per-layout cache (surfacesForLayout).
+// The Layout fixes the balls and their order. A different Skill Profile
+// changes both the pot values and onward control. Only reuse the surfaces
+// while both inputs stay the same.
 
 import { Vec } from './geometry';
 import { Ball, Layout, MIN_X, MAX_X, MIN_Y, MAX_Y, POCKETS } from './table';

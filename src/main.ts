@@ -1,11 +1,13 @@
 import { shotInstruction, shotName } from './instruction';
-import { INTERMEDIATE } from './skill';
+import { SKILL_PROFILES } from './skill';
+import type { SkillLevel } from './skill';
 import type { GeneratedPuzzle } from './generator';
+import { editCue, type CuePlacement } from './continuation';
 import { unpackPuzzle } from './generation';
-import type { GenerationRequest, PuzzleMessage } from './generation';
+import type { GenerationRequest, GenerationResult } from './generation';
 import { Vec, dist } from './geometry';
 import { BALL_R, TABLE_W, TABLE_H } from './table';
-import { previewLegFromCue, solveFromCue } from './solver';
+import { previewLegFromCue } from './solver';
 import type { Pattern, PlannedShot } from './solver';
 import { originWindowForStep, sceneForStep } from './scene';
 import { renderScene, svgToTablePoint } from './render';
@@ -43,6 +45,7 @@ const el = {
   hide: document.getElementById('hide') as HTMLButtonElement,
   overview: document.getElementById('overview') as HTMLButtonElement,
   newLayout: document.getElementById('newLayout') as HTMLButtonElement,
+  skill: document.getElementById('skill') as HTMLSelectElement,
   ballCount: document.getElementById('ballCount') as HTMLSelectElement,
   prev: document.getElementById('prev') as HTMLButtonElement,
   next: document.getElementById('next') as HTMLButtonElement,
@@ -50,24 +53,18 @@ const el = {
   restoreLine: document.getElementById('restoreLine') as HTMLButtonElement,
 };
 
-type OpeningPlacement = 'solver' | 'player';
+function readSkill(value: string | null, fallback: SkillLevel = 'intermediate'): SkillLevel {
+  return value && Object.hasOwn(SKILL_PROFILES, value) ? value as SkillLevel : fallback;
+}
 
-type OpeningDrag = {
-  kind: 'opening';
+type DragState = {
   pointerId: number;
   cue: Vec;
   startCue: Vec;
-};
-
-type AlternativeDrag = {
-  kind: 'alternative';
-  pointerId: number;
-  cue: Vec;
-  preview: PlannedShot | null;
-  originZone: Vec[][];
-};
-
-type DragState = OpeningDrag | AlternativeDrag;
+} & (
+  | { kind: 'opening' }
+  | { kind: 'alternative'; preview: PlannedShot | null; originZone: Vec[][] }
+);
 
 function selectedBallCount(): number {
   const n = Number(el.ballCount.value);
@@ -76,7 +73,9 @@ function selectedBallCount(): number {
 
 let puzzle: GeneratedPuzzle | null = null;
 let activePattern: Pattern | null = null;
-let activeOpeningPlacement: OpeningPlacement = 'solver';
+let placements: CuePlacement[] = [];
+let level: SkillLevel = 'intermediate';
+let source: { seed: number; ballCount: number; generated: SkillLevel };
 let step = 0; // 0 = first-look layout, 1 = overview, 2..N+1 = shots
 let drag: DragState | null = null;
 let statusCaption: string | null = null;
@@ -113,12 +112,12 @@ function renderCurrent(): void {
     puzzle.layout,
     activePattern,
     step,
-    INTERMEDIATE,
+    SKILL_PROFILES[level],
     drag?.kind === 'alternative'
       ? { cue: drag.cue, previewShot: drag.preview, highlightOriginZone: true }
       : drag?.kind === 'opening'
         ? { cue: drag.cue, suppressPattern: true }
-        : step === 0 && activeOpeningPlacement === 'player'
+        : step === 0 && placements[0]?.index === 0
           ? { cue: activePattern.shots[0].cuePos }
           : {},
   );
@@ -139,7 +138,10 @@ function updateControls(): void {
   const index = currentShotIndex();
   const inShot = index !== null;
   el.picker.hidden = unavailable || step === 0;
-  el.picker.disabled = !!drag;
+  const busy = drag !== null || generationWorker !== null;
+  el.skill.disabled = drag !== null;
+  el.showKey.disabled = busy;
+  el.picker.disabled = busy;
   if (activePattern && step > 0) {
     const ball = index === null ? null : activePattern.shots[index].ball.num;
     el.picker.querySelector('span')!.innerHTML = ball ? ballChip(ball) : 'All';
@@ -156,11 +158,11 @@ function updateControls(): void {
     : step === 1 ? 'Whole pattern' : 'Ball in hand';
   el.playbackControls.hidden = !inShot;
   el.reveal.hidden = inShot;
-  el.reveal.disabled = unavailable || drag !== null;
+  el.reveal.disabled = unavailable || busy;
   el.reveal.querySelector('span')!.textContent = step === 1 ? 'First shot' : 'Reveal pattern';
-  el.prev.disabled = !inShot || drag !== null || step <= 2;
-  el.next.disabled = !inShot || drag !== null || step >= n + 1;
-  el.play.disabled = !inShot || drag !== null;
+  el.prev.disabled = !inShot || busy || step <= 2;
+  el.next.disabled = !inShot || busy || step >= n + 1;
+  el.play.disabled = !inShot || busy;
   el.play.classList.toggle('finished', playbackFinished);
   el.play.querySelector('span')!.textContent = playbackFinished ? 'Again' : playing ? 'Stop' : 'Play shot';
   el.play.querySelector('use')!.setAttribute('href', playing ? '#square' : '#triangle');
@@ -168,9 +170,9 @@ function updateControls(): void {
   el.play.setAttribute('aria-label', playLabel);
   el.play.title = playLabel;
   el.restoreLine.hidden = unavailable || step >= 2 || activePattern === puzzle?.pattern;
-  el.restoreLine.disabled = drag !== null;
-  el.hide.disabled = drag !== null;
-  el.overview.disabled = drag !== null;
+  el.restoreLine.disabled = busy;
+  el.hide.disabled = busy;
+  el.overview.disabled = busy;
   el.overview.classList.toggle('selected', step === 1);
   el.overview.setAttribute('aria-pressed', String(step === 1));
   for (const button of el.balls.querySelectorAll<HTMLButtonElement>('button')) {
@@ -185,7 +187,7 @@ function updateControls(): void {
     button.classList.toggle('selected', selected);
     if (selected) button.setAttribute('aria-current', 'step');
     else button.removeAttribute('aria-current');
-    button.disabled = drag !== null;
+    button.disabled = busy;
   }
 }
 
@@ -223,10 +225,17 @@ function showStatus(message: string): void {
   renderCurrent();
 }
 
-function newPuzzle(seed: number): void {
-  const ballCount = selectedBallCount();
-  generationWorker?.terminate();
-  generationWorker = null;
+function layoutHash(skill: SkillLevel): string {
+  const { seed, ballCount, generated } = source;
+  const hash = new URLSearchParams({ s: String(seed), n: String(ballCount) });
+  if (skill !== 'intermediate' || generated !== skill) hash.set('skill', skill);
+  if (generated !== skill) hash.set('generated', generated);
+  return `#${hash}`;
+}
+
+function newPuzzle(seed: number, generated = readSkill(el.skill.value)): void {
+  level = readSkill(el.skill.value);
+  source = { seed, ballCount: selectedBallCount(), generated };
   stopPlayback();
   playbackFinished = false;
   clearStatus();
@@ -234,47 +243,64 @@ function newPuzzle(seed: number): void {
   drag = null;
   puzzle = null;
   activePattern = null;
-  activeOpeningPlacement = 'solver';
+  placements = [];
   step = 0;
   el.table.innerHTML = renderScene({
     balls: [], cue: null, shot: null,
     originZone: [], zone: [], altZones: [], ghostPaths: [],
   });
-  el.table.setAttribute('aria-busy', 'true');
   el.stepLabel.textContent = '';
   el.balls.replaceChildren();
-  el.caption.textContent = 'Generating layout';
-  window.location.hash = `s=${seed}&n=${ballCount}`;
+  window.location.hash = layoutHash(level);
+  requestPuzzle({ ...source, skill: level });
+}
+
+function requestPuzzle(request: GenerationRequest): void {
+  generationWorker?.terminate();
+  el.table.setAttribute('aria-busy', 'true');
+  el.caption.textContent = puzzle ? 'Solving pattern' : 'Generating layout';
   try {
     const worker = new Worker(new URL('./generator.worker.ts', import.meta.url), { type: 'module' });
     generationWorker = worker;
     updateControls();
-    worker.onmessage = ({ data }: MessageEvent<PuzzleMessage | null>) => {
+    worker.onmessage = ({ data }: MessageEvent<GenerationResult>) => {
       if (generationWorker !== worker) return;
-      finishGeneration(data ? unpackPuzzle(data, INTERMEDIATE) : null);
+      finishGeneration(request.skill, data);
     };
     const fail = () => {
-      if (generationWorker === worker) finishGeneration(null);
+      if (generationWorker === worker) finishGeneration(request.skill, 'worker-error');
     };
     worker.addEventListener('error', fail);
     worker.addEventListener('messageerror', fail);
-    worker.postMessage({ seed, ballCount, skill: INTERMEDIATE } satisfies GenerationRequest);
+    worker.postMessage(request);
   } catch {
-    finishGeneration(null);
+    finishGeneration(request.skill, 'worker-error');
   }
 }
 
-function finishGeneration(result: GeneratedPuzzle | null): void {
+function finishGeneration(skill: SkillLevel, message: GenerationResult | 'worker-error'): void {
   generationWorker?.terminate();
   generationWorker = null;
-  puzzle = result;
-  activePattern = puzzle?.pattern ?? null;
   el.table.setAttribute('aria-busy', 'false');
-  updateControls();
-  if (!puzzle) {
-    el.caption.textContent = 'Could not generate a playable layout. Choose New layout to try again.';
+  if (typeof message === 'string') {
+    if (puzzle) {
+      el.skill.value = level;
+      const reset = step >= 2 ? 'Select All, then Reset cue' : 'Select Reset cue';
+      showStatus(message === 'incompatible-placement'
+        ? `Could not keep your cue position with that profile. ${reset} before switching.`
+        : 'Could not switch profiles. Kept the previous pattern.');
+    } else {
+      updateControls();
+      el.caption.textContent = 'Could not generate a playable layout. Choose New layout to try again.';
+    }
     return;
   }
+  level = skill;
+  const solved = unpackPuzzle(message, SKILL_PROFILES[level]);
+  puzzle = solved;
+  activePattern = solved.placed ?? solved.pattern;
+  history.replaceState(null, '', layoutHash(level));
+  el.balls.replaceChildren();
   for (const [i, shot] of puzzle.pattern.shots.entries()) {
     const button = document.createElement('button');
     button.className = 'shot-link';
@@ -382,7 +408,7 @@ function previewForCue(index: number, cue: Vec): PlannedShot | null {
   if (!puzzle || !activePattern) return null;
   const targetZone = activePattern.shots[index]?.zone;
   if (!targetZone) return null;
-  return previewLegFromCue(puzzle.layout, INTERMEDIATE, index, cue, targetZone);
+  return previewLegFromCue(puzzle.layout, SKILL_PROFILES[level], index, cue, targetZone);
 }
 
 function clampedAlternativeCue(index: number, p: Vec, originZone: Vec[][]): Vec {
@@ -393,82 +419,59 @@ function clampedOpeningCue(p: Vec): Vec {
   return puzzle ? clampCuePosition(p, [wholeTablePolygon()], puzzle.layout.balls) : p;
 }
 
-function continuationPrefix(index: number): number {
-  if (!puzzle || !activePattern) return 1;
-  const currentCue = activePattern.shots[index]?.cuePos;
-  if (!currentCue) return 1;
-  const base = solveFromCue(puzzle.layout, INTERMEDIATE, index, currentCue);
-  if (!base || base.score <= 0) return 1;
-  return activePattern.score / base.score;
+function commitPlacement(index: number, cue: Vec): boolean {
+  if (!puzzle || !activePattern) return false;
+  const current = { pattern: activePattern, placements };
+  const edited = editCue(puzzle.layout, SKILL_PROFILES[level], current, { index, cue });
+  if (!edited) return false;
+  placements = edited.placements;
+  activePattern = edited.pattern;
+  return true;
 }
 
 function pointerHitsOpeningCue(p: Vec): boolean {
-  if (!activePattern || step > 2 || (step === 0 && activeOpeningPlacement !== 'player')) return false;
+  if (!activePattern || step > 2 || (step === 0 && placements[0]?.index !== 0)) return false;
   return dist(p, activePattern.shots[0].cuePos) <= BALL_R * 2.2;
 }
 
 function commitOpeningCue(cue: Vec, targetStep: number): boolean {
   if (!puzzle) return false;
-  const returned = step !== 0 || activeOpeningPlacement === 'player'
+  const returned = step !== 0 || placements[0]?.index === 0
     ? '. Cue ball returned to its previous spot' : '';
   if (!legalCuePosition(cue, puzzle.layout.balls)) {
     showStatus(`Place the cue ball on the cloth, clear of other balls${returned}.`);
     return false;
   }
-  const pattern = solveFromCue(puzzle.layout, INTERMEDIATE, 0, cue);
-  if (!pattern || pattern.score <= 0) {
+  if (!commitPlacement(0, cue)) {
     showStatus(`No complete run-out from there${returned}.`);
     return false;
   }
-  activePattern = pattern;
-  activeOpeningPlacement = 'player';
-  step = Math.min(targetStep, activePattern.shots.length + 1);
+  step = targetStep;
   clearStatus();
   renderCurrent();
   return true;
 }
 
-function finishOpeningDrag(d: OpeningDrag): void {
+function finishDrag(d: DragState): void {
   drag = null;
   if (dist(d.cue, d.startCue) < 0.01) {
     renderCurrent();
     return;
   }
-  commitOpeningCue(d.cue, step);
-}
-
-function finishAlternativeDrag(d: AlternativeDrag): void {
-  if (!puzzle || !activePattern) {
-    drag = null;
+  if (d.kind === 'opening') {
+    commitOpeningCue(d.cue, step);
     return;
   }
   const index = currentShotIndex();
-  if (index === null) {
-    drag = null;
-    renderCurrent();
-    return;
+  if (!puzzle || index === null) return;
+  const committed = commitPlacement(index, d.cue);
+  if (!committed && pointInPolygons(d.cue, d.originZone)) {
+    console.warn('Position Window render-vs-scoring seam: in-window Alternative Leave produced no continuing route', {
+      seed: puzzle.layout.seed,
+      shot: index + 1,
+      cue: d.cue,
+    });
   }
-  const cue = d.cue;
-  const prefix = continuationPrefix(index);
-  const suffix = solveFromCue(puzzle.layout, INTERMEDIATE, index, cue);
-  if (!suffix) {
-    if (pointInPolygons(cue, d.originZone)) {
-      console.warn('Position Window render-vs-scoring seam: in-window Alternative Leave produced no continuing route', {
-        seed: puzzle.layout.seed,
-        shot: index + 1,
-        cue,
-      });
-    }
-    drag = null;
-    renderCurrent();
-    return;
-  }
-  activePattern = {
-    shots: [...activePattern.shots.slice(0, index), ...suffix.shots],
-    score: Math.max(0, Math.min(1, prefix * suffix.score)),
-  };
-  drag = null;
-  clearStatus();
   renderCurrent();
 }
 
@@ -490,14 +493,14 @@ function startAlternativeDrag(e: PointerEvent, index: number, p: Vec): void {
   if (!activePattern) return;
   const cue = activePattern.shots[index].cuePos;
   if (dist(p, cue) > BALL_R * 2.2) return;
-  const originZone = originWindowForStep(activePattern, step, INTERMEDIATE);
+  const originZone = originWindowForStep(activePattern, step, SKILL_PROFILES[level]);
   if (originZone.length === 0) return;
-  const clamped = clampedAlternativeCue(index, p, originZone);
   drag = {
     kind: 'alternative',
     pointerId: e.pointerId,
-    cue: clamped,
-    preview: previewForCue(index, clamped),
+    startCue: cue,
+    cue,
+    preview: previewForCue(index, cue),
     originZone,
   };
   el.table.setPointerCapture(e.pointerId);
@@ -506,7 +509,7 @@ function startAlternativeDrag(e: PointerEvent, index: number, p: Vec): void {
 }
 
 el.table.addEventListener('pointerdown', (e) => {
-  if (playState || playbackFinished || drag) return;
+  if (generationWorker || playState || playbackFinished || drag) return;
   if (!puzzle || !activePattern || e.button !== 0) return;
   const p = pointerToTable(e);
   if (!p) return;
@@ -546,9 +549,7 @@ el.table.addEventListener('pointermove', (e) => {
 el.table.addEventListener('pointerup', (e) => {
   if (!drag || e.pointerId !== drag.pointerId) return;
   el.table.releasePointerCapture(e.pointerId);
-  const finished = drag;
-  if (finished.kind === 'opening') finishOpeningDrag(finished);
-  else finishAlternativeDrag(finished);
+  finishDrag(drag);
 });
 
 el.table.addEventListener('pointercancel', (e) => {
@@ -564,6 +565,19 @@ el.newLayout.addEventListener('click', () => {
 el.ballCount.addEventListener('change', () => {
   newPuzzle(Math.floor(Math.random() * 1e9));
 });
+el.skill.addEventListener('change', () => {
+  const skill = readSkill(el.skill.value);
+  if (!puzzle) {
+    // A profile change during loading must still reproduce the linked balls.
+    newPuzzle(source.seed, generationWorker ? source.generated : skill);
+    return;
+  }
+  stopPlayback();
+  playbackFinished = false;
+  clearStatus();
+  renderCurrent();
+  requestPuzzle({ skill, layout: puzzle.layout, placements });
+});
 el.prev.addEventListener('click', () => goToStep(Math.max(2, step - 1)));
 el.next.addEventListener('click', () => goToStep(step + 1));
 el.reveal.addEventListener('click', () => goToStep(2));
@@ -577,10 +591,11 @@ el.play.addEventListener('click', () => {
 el.restoreLine.addEventListener('click', () => {
   if (!puzzle || drag) return;
   activePattern = puzzle.pattern;
-  activeOpeningPlacement = 'solver';
+  placements = [];
   goToStep(step);
 });
 window.addEventListener('keydown', (e) => {
+  if (generationWorker) return;
   if ((e.target as Element).closest('input, textarea, select, [contenteditable]')) return;
   if (e.target === el.table && step === 0 && puzzle && activePattern && !drag) {
     const moves: Record<string, Vec> = {
@@ -594,7 +609,7 @@ window.addEventListener('keydown', (e) => {
       // Map screen directions into table directions, including portrait rotation.
       const local = new DOMPoint(move.x, move.y, 0, 0).matrixTransform(ctm.inverse());
       const scale = (e.shiftKey ? 0.25 : 1) / (Math.hypot(local.x, local.y) || 1);
-      const cue = activeOpeningPlacement === 'player'
+      const cue = placements[0]?.index === 0
         ? activePattern.shots[0].cuePos : { x: TABLE_W / 2, y: TABLE_H / 2 };
       commitOpeningCue(clampedOpeningCue({ x: cue.x + local.x * scale, y: cue.y - local.y * scale }), 0);
       return;
@@ -613,4 +628,6 @@ if (hashBalls) {
   const n = Number(hashBalls);
   if (n >= MIN_BALLS && n <= MAX_BALLS) el.ballCount.value = String(n);
 }
-newPuzzle(hashSeed ? Number(hashSeed) : Math.floor(Math.random() * 1e9));
+const skill = readSkill(hash.get('skill'));
+el.skill.value = skill;
+newPuzzle(hashSeed ? Number(hashSeed) : Math.floor(Math.random() * 1e9), readSkill(hash.get('generated'), skill));

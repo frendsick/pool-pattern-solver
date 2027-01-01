@@ -21,3 +21,10 @@ also reads the surfaces to compare recoveries after a speed or aim error.
 This estimate can change the relative value of two Routes. The beam
 prices the planned next stroke separately, as described in
 [ADR-0002](./0002-run-out-probability-as-pattern-score.md).
+
+## Amendment for [#54](https://github.com/frendsick/pool-pattern-solver/issues/54)
+
+A change of Skill Profile can change which shots are feasible even when
+the balls stay in place. Rebuild the surfaces for the new profile from
+the 9 backward. The solver, renderer, and Alternative Leaves can then
+share them until the Layout or profile changes.

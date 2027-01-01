@@ -32,23 +32,24 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
 | `pocket.ts` | 89 | Jaw openings, shelf depth, selected mouth target and scratch checks. | `geometry`, `stroke`, `table` |
 | `shots.ts` | 618 | Shot Types, stroke verification, 30°-rule carom path, power and distance traces, obstacle and scratch clearance (ADR-0001/0003/0007). | `clearance`, `cushion`, `geometry`, `pocket`, `stroke`, `table` |
 | `throw.ts` | 137 | Systematic throw at contact and the corrected ghost for each stroke. | `clearance`, `cushion`, `geometry`, `shots`, `stroke` |
-| `skill.ts` | 634 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `INTERMEDIATE` is the shipped profile. | `clearance`, `geometry`, `pocket`, `shots`, `stroke`, `table` |
+| `skill.ts` | 670 | Skill Profile (ADR-0002): P(pot) vs cut/distance, max cut, landing-spread sigmas, and type reliability. `SKILL_PROFILES` maps each level to its parameters. | `clearance`, `geometry`, `pocket`, `shots`, `stroke`, `table` |
 | `execution.ts` | 156 | Joint pot, scratch and position probabilities from sampled strokes. | `clearance`, `cushion`, `geometry`, `pocket`, `shots`, `skill`, `stroke`, `table`, `throw` |
 | `zone.ts` | 739 | Position Window: the `zoneValue` scoring field + `zonePolygons` render approximation. `zoneContext`, `zonePeak`, `zoneBar`, rail-band/proximity logic. | `clearance`, `geometry`, `shots`, `skill`, `stroke`, `table`, `throw` |
-| `value.ts` | 166 | Backward value surfaces (ADR-0004): `V_k` rasters built from the 9 down, the shared onward-control gate (`gateFor`, `surfacesForLayout`, `zoneInputsForBall`). | `geometry`, `table`, `skill`, `zone` |
+| `value.ts` | 193 | Backward value surfaces (ADR-0004): `V_k` rasters built from the 9 down, the shared onward-control gate (`gateFor`, `surfacesForLayout`, `zoneInputsForBall`). | `geometry`, `skill`, `table`, `zone` |
 | `route.ts` | 776 | Route proposals, `evaluateRoute`, `recoveryValue` and `finalSafetyRoute`. | `execution`, `geometry`, `pocket`, `shots`, `skill`, `stroke`(types), `table`, `throw`, `value`, `zone` |
 | `seed.ts` | 187 | Ball-in-hand seeds: angle×distance grid per pocket + shotline-aligned `alignedCuts`. Produces the beam search's `initialNodes`. | `geometry`, `table`, `shots`, `skill`, `zone`, `value`, `route`, `solver`(types) |
 | `solver.ts` | 586 | Beam search over Patterns. `solve`, `solveFromCue`, `previewLegFromCue`, `expandNodes`, `finalize`. The orchestrator. | `explain`, `geometry`, `pocket`, `route`, `seed`, `shots`, `skill`, `stroke`, `table`, `value`, `zone` |
 | `explain.ts` | 85 | Explains the stroke, cue setup and position play. | `geometry`, `instruction`, `shots`, `skill`, `solver`(types) |
 | `generator.ts` | 110 | Solver-validated layout generation: rejection-sample positions, `solve`, accept on score. `mulberry32` seeded RNG. | `geometry`, `table`, `skill`, `solver`, `shots` |
-| `generator.worker.ts` | 9 | Runs the existing generator in a Web Worker. | `generator`, `generation` |
-| `generation.ts` | 50 | Worker message types and pattern transfer. Sends backward grids and restores zone lookup functions and the surface cache. | `generator`(types), `skill`(types), `value` |
+| `generator.worker.ts` | 6 | Solves generation and profile change requests in a Web Worker. | `generation` |
+| `continuation.ts` | 40 | `editCue` applies an exact placement, retains shot history and composes Run-out Probability (ADR-0005). | `geometry`, `skill`(types), `solver`, `table`(types) |
+| `generation.ts` | 115 | Generates or solves a Layout, reapplies cue placements, and transfers Patterns and backward grids. | `continuation`, `generator`, `geometry`, `interaction`, `scene`, `skill`, `solver`, `table`(types), `value` |
 | `interaction.ts` | 102 | Hit-testing & clamping for drag: point-in-polygon, legal cue position, `wholeTablePolygon`. | `geometry`, `table` |
 | `scene.ts` | 162 | Builds a `Scene` (one Pattern step) for the renderer: gathers window polygons, paths, ghosts. Shared by app and snapshot tool. | `geometry`, `table`, `skill`, `solver`, `zone`, `render`, `interaction` |
 | `render.ts` | 265 | Pure SVG renderer + `svgToTablePoint` inverse mapping. No DOM events. | `geometry`, `table` |
 | `playback.ts` | 163 | Kinematic shot replay (ADR-0006): maps animation time `t` to ball positions along the solver's already-traced geometry under one rolling-friction constant. Pure, no DOM/time. | `geometry`, `shots`, `solver`(types), `stroke` |
 | `instruction.ts` | 63 | Shot names, cue setup, cut direction and cue-ball travel for practice controls. | `geometry`, `shots`, `solver`(types), `stroke` |
-| `main.ts` | 616 | App entry: DOM wiring, puzzle lifecycle, step navigation, drag handlers (opening cue + alternative leave), the per-shot `requestAnimationFrame` playback loop, calls scene/render. | `instruction`, `skill`, `generation`, `generator`(types), `geometry`, `table`, `solver`, `scene`, `render`, `playback`, `interaction` |
+| `main.ts` | 633 | App entry: DOM wiring, puzzle lifecycle, step navigation, drag handlers (opening cue + alternative leave), the per-shot `requestAnimationFrame` playback loop, calls scene/render. | `continuation`, `generation`, `generator`(types), `geometry`, `instruction`, `interaction`, `playback`, `render`, `scene`, `skill`, `solver`, `table` |
 
 ### Dependency layering
 
@@ -71,8 +72,8 @@ execution ─► route              (route candidates + scoring)
             ╱   │
         seed    │
             ╲   │
-            solver              (beam-search orchestrator) ── explain
-            │
+            solver ── explain   (beam-search orchestrator)
+            ├──── continuation  (cue edits and profile replay)
         generator
         (build layout)
             │
@@ -210,7 +211,9 @@ grids. A beam whose probability ceiling is below the best completed pattern can 
 
 ```
 main.ts (DOM ready)
-   newPuzzle(seed) ─► generator.worker.ts ─► generatePuzzle
+   New Layout     ─► generator.worker.ts ─► generatePuzzle
+   Profile change ─► generator.worker.ts ─► solve the same Layout
+        │                  │                and replay cue placements
         │                  │
         │          {pattern, layout, backward grids}
         │                  │
@@ -240,11 +243,12 @@ main.ts (DOM ready)
        of animation and the snapshot tool is unaffected.
 
    Interaction (drag):                              [interaction.ts + main.ts]
-     • Opening cue drag  ─► legalCuePosition() + solveFromCue(..., 0, cue)
-            re-solves the whole Pattern from a player-placed ball in hand.
-     • Alternative-leave drag (mid-rack) ─► clamp to drawn window,
-            live previewLegFromCue() while dragging, on release
-            solveFromCue() re-solves the remainder (forks the Pattern).
+     • Opening cue drag ─► validate Ball in Hand with legalCuePosition().
+     • Alternative Leave ─► clamp to the drawn Position Window and
+            preview the current leg with previewLegFromCue().
+     • Release after movement ─► editCue() in continuation.ts uses
+            solveFromCue() from the selected ball. Only a successful
+            continuation replaces the active Pattern and placement history.
      svgToTablePoint() maps pointer px → table inches (render.ts inverse).
 ```
 
@@ -270,5 +274,5 @@ and instructions use native popovers so opening them keeps the table in place.
   only fall back to per-pocket bars when nothing clears it. This lets layouts solve
   without letting the hardest shot prune an easy natural one.
 - **Skill is one swap point** (ADR-0002): every probability flows from a `SkillProfile`,
-  so a difficulty slider is a pure profile change.
+  so changing levels keeps the same scoring rules.
 ```

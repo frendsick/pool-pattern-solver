@@ -63,14 +63,14 @@ button.primary {
   font-size: 14px;
   font-weight: 800;
 }
-button.icon, #picker, #overview, #ballCount {
+button.icon, #picker, #overview, header select {
   color: var(--muted);
   background: transparent;
   border-color: transparent;
 }
-button:disabled { opacity: .43; cursor: default; }
+button:disabled, select:disabled { opacity: .43; cursor: default; }
 @media (hover: hover) {
-  button:hover:enabled, select:hover { background-color: #ffffff0d; color: var(--text); }
+  button:hover:enabled, select:hover:enabled { background-color: #ffffff0d; color: var(--text); }
   button.primary:hover:enabled { color: #000; background: var(--accent); border-color: #111; }
 }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -86,7 +86,7 @@ button:disabled { opacity: .43; cursor: default; }
   padding: max(20px, env(safe-area-inset-top)) max(32px, env(safe-area-inset-right))
     max(20px, env(safe-area-inset-bottom)) max(32px, env(safe-area-inset-left));
 }
-header, h1, .ball-count, .controls, .lesson, .actions, #balls, #playbackControls {
+header, h1, header label, .controls, .lesson, .actions, #balls, #playbackControls {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -110,9 +110,9 @@ h2 { font-size: 18px; letter-spacing: -.02em; }
 }
 .logo b { background: var(--page); width: 16px; height: 16px; color: var(--accent); font: 900 12px/1 Arial, sans-serif; }
 #newLayout { border-color: transparent; }
-.ball-count { position: relative; gap: 2px; font-size: 13px; white-space: nowrap; color: var(--muted); }
-#ballCount { appearance: none; color: var(--text); padding: 0 32px 0 9px; font-size: 15px; }
-.ball-count svg { position: absolute; right: 10px; width: 14px; pointer-events: none; }
+header label { position: relative; gap: 2px; font-size: 13px; white-space: nowrap; color: var(--muted); }
+header select { appearance: none; color: var(--text); padding: 0 32px 0 9px; font-size: 15px; }
+header label svg { position: absolute; right: 10px; width: 14px; pointer-events: none; }
 
 .table-stage { position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; container-type: size; }
 .table {
@@ -237,14 +237,14 @@ h2 { font-size: 18px; letter-spacing: -.02em; }
   #playbackControls { gap: 0; }
   #reveal { gap: 8px; padding-inline: 16px; }
 }
-@media (max-width: 610px) {
+@media (max-width: 660px) {
   h1 { font-size: clamp(14px, 4.7vw, 19px); gap: 6px; }
   .logo { width: 28px; height: 28px; }
   .logo b { width: 14px; height: 14px; font-size: 11px; }
-  .ball-count { display: grid; min-width: 58px; }
-  .ball-count span { position: absolute; top: 0; width: 100%; text-align: center; font-size: 10px; pointer-events: none; }
-  #ballCount { padding: 13px 22px 0 10px; width: 100%; text-align: center; }
-  .ball-count svg { top: 7px; height: 44px; right: 6px; }
+  header label { display: grid; min-width: 58px; flex: none; }
+  header label span { position: absolute; top: 0; width: 100%; text-align: center; font-size: 10px; pointer-events: none; }
+  header select { padding: 13px 22px 0 10px; width: 100%; text-align: center; font-size: 14px; }
+  header label svg { top: 7px; height: 44px; right: 6px; }
   .controls { flex-wrap: wrap; }
   .lesson { justify-content: center; gap: 6px; }
 }
@@ -256,7 +256,9 @@ h2 { font-size: 18px; letter-spacing: -.02em; }
   .actions { flex-wrap: wrap; justify-content: center; }
   #reveal { padding-inline: 12px; }
 }
+@media (max-width: 450px) {
+  h1 span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 @media (max-width: 370px) {
-  header .logo { display: none; }
   #reveal { padding-inline: 10px; }
 }

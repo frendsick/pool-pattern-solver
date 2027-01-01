@@ -1,6 +1,5 @@
-// Skill Profile (see CONTEXT.md): every probability in the solver comes from
-// this parameter object, so a skill slider later is a pure profile swap
-// (ADR-0002). v1 ships one fixed intermediate profile.
+// Each Skill Profile supplies the same probabilities to Route search, Position
+// Windows and stroke evaluation (ADR-0002). See docs/skill-profiles.md.
 
 import { aimStroke, cueClearance, cueElevation, elevationLoad, launchLimit, needsAimCheck } from './clearance';
 import { Vec, add, scale, dist, distPointSegment } from './geometry';
@@ -12,6 +11,7 @@ import {
   ShotType,
   Sidespin,
   MODERATE_SIDESPIN,
+  MOVING_SHOTS,
   signedRollShare,
   contactRoll,
   shotPower,
@@ -113,9 +113,8 @@ export interface SkillProfile {
    */
   positionTravelScale: number;
   /**
-   * P(executing the shot type's cue-ball action cleanly). Draw is always the
-   * toughest of the available shots; its reliability decays further with
-   * cue-to-ball distance (see routeReliability).
+   * Probability of executing the shot type's cue-ball action cleanly.
+   * For draw, routeReliability also accounts for distance to contact.
    */
   typeReliability: Record<ShotType, number>;
   /** Chance of a clean bridge with a ball immediately behind the cue ball. */
@@ -202,6 +201,43 @@ export const INTERMEDIATE: SkillProfile = {
   hitComfort: 800,
   hitMax: 2000,
 };
+
+// Relative errors from the 9-ball drills in Pan et al., Tables 2 and 3.
+// These ratios estimate player variation. Keep the table response and the
+// residual uncertainty in that response the same for every player.
+function calibratedProfile(alignment: number, speed: number, angle: number, draw: number): SkillProfile {
+  const base = INTERMEDIATE;
+  function scaleErrors(errors: Record<ShotType, number>, factor: number) {
+    const scaled = { ...errors, stop: errors.stop * factor };
+    for (const type of MOVING_SHOTS) scaled[type] *= factor;
+    return scaled;
+  }
+  return {
+    ...base,
+    aimSigma: base.aimSigma * alignment,
+    throwSigma: base.throwSigma * alignment,
+    launchSpeedSigma: scaleErrors(base.launchSpeedSigma, speed),
+    tipHeightSigma: base.tipHeightSigma * speed,
+    tipSideSigma: base.tipSideSigma * angle,
+    speedSigma: scaleErrors(base.speedSigma, speed),
+    speedSigmaFloor: scaleErrors(base.speedSigmaFloor, speed),
+    stopDrift: base.stopDrift * speed,
+    dirSigma: scaleErrors(base.dirSigma, alignment),
+    // Scale the chance of failing to deliver the intended action.
+    typeReliability: { ...base.typeReliability, draw: 1 - (1 - base.typeReliability.draw) * draw },
+    sidespinReliability: 1 - (1 - base.sidespinReliability) * angle,
+  };
+}
+
+export const ADVANCED = calibratedProfile(4.7 / 6.6, 37.6 / 52, 6.9 / 10.5, 26.5 / 64.9);
+export const PROFESSIONAL = calibratedProfile(3.1 / 6.6, 33.5 / 52, 4.2 / 10.5, 26.4 / 64.9);
+
+export const SKILL_PROFILES = {
+  intermediate: INTERMEDIATE,
+  advanced: ADVANCED,
+  professional: PROFESSIONAL,
+};
+export type SkillLevel = keyof typeof SKILL_PROFILES;
 
 /**
  * Multiplier on a route's probability from the hit power it demands

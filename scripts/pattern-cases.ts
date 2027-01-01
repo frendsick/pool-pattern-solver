@@ -55,10 +55,10 @@ export function holdsPosition(pattern: Pattern | null): boolean {
     dist(first.landing, first.ghost) <= 2 * BALL_R && last.cutDeg <= 10;
 }
 
-export function recommend(example: Example) {
+export function recommend(example: Example, skill = INTERMEDIATE) {
   const balls = [{ num: 8, pos: example.eight }, { num: 9, pos: example.nine }];
   const layout = { balls, seed: 0 };
-  return example.cue ? solveFromCue(layout, INTERMEDIATE, 0, example.cue) : solve(layout, INTERMEDIATE);
+  return example.cue ? solveFromCue(layout, skill, 0, example.cue) : solve(layout, skill);
 }
 
 export function cushions(path: Vec[]) {
