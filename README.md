@@ -34,6 +34,9 @@ Manual cue placements last only until you reload or change Layouts.
 Select **Reveal pattern** to see the cue route and Position Window.
 **Total balls** sets the number of object balls in the starting layout.
 Tap the current ball to select another shot or see the whole Pattern.
+Drag the cue ball within a Position Window to try an Alternative Leave.
+On release, the solver keeps the earlier shots and recalculates the rest
+of the Pattern. Tapping the cue without moving it leaves the Pattern unchanged.
 The info button opens the shot instructions and diagram key.
 
 ## Install on Android (offline PWA, no hosting)

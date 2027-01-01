@@ -49,7 +49,7 @@ Modules grouped by layer, lowest (no project dependencies) first. Everything is 
 | `render.ts` | 265 | Pure SVG renderer + `svgToTablePoint` inverse mapping. No DOM events. | `geometry`, `table` |
 | `playback.ts` | 163 | Kinematic shot replay (ADR-0006): maps animation time `t` to ball positions along the solver's already-traced geometry under one rolling-friction constant. Pure, no DOM/time. | `geometry`, `shots`, `solver`(types), `stroke` |
 | `instruction.ts` | 63 | Shot names, cue setup, cut direction and cue-ball travel for practice controls. | `geometry`, `shots`, `solver`(types), `stroke` |
-| `main.ts` | 658 | App entry: DOM wiring, puzzle lifecycle, step navigation, drag handlers (opening cue + alternative leave), the per-shot `requestAnimationFrame` playback loop, calls scene/render. | `continuation`, `generation`, `generator`(types), `geometry`, `instruction`, `interaction`, `playback`, `render`, `scene`, `skill`, `solver`, `table` |
+| `main.ts` | 633 | App entry: DOM wiring, puzzle lifecycle, step navigation, drag handlers (opening cue + alternative leave), the per-shot `requestAnimationFrame` playback loop, calls scene/render. | `continuation`, `generation`, `generator`(types), `geometry`, `instruction`, `interaction`, `playback`, `render`, `scene`, `skill`, `solver`, `table` |
 
 ### Dependency layering
 

@@ -4,7 +4,7 @@ import type { SkillLevel } from './skill';
 import type { GeneratedPuzzle } from './generator';
 import { editCue, type CuePlacement } from './continuation';
 import { unpackPuzzle } from './generation';
-import type { GenerationRequest, PuzzleMessage } from './generation';
+import type { GenerationRequest, GenerationResult } from './generation';
 import { Vec, dist } from './geometry';
 import { BALL_R, TABLE_W, TABLE_H } from './table';
 import { previewLegFromCue } from './solver';
@@ -57,22 +57,14 @@ function readSkill(value: string | null, fallback: SkillLevel = 'intermediate'):
   return value && Object.hasOwn(SKILL_PROFILES, value) ? value as SkillLevel : fallback;
 }
 
-type OpeningDrag = {
-  kind: 'opening';
+type DragState = {
   pointerId: number;
   cue: Vec;
   startCue: Vec;
-};
-
-type AlternativeDrag = {
-  kind: 'alternative';
-  pointerId: number;
-  cue: Vec;
-  preview: PlannedShot | null;
-  originZone: Vec[][];
-};
-
-type DragState = OpeningDrag | AlternativeDrag;
+} & (
+  | { kind: 'opening' }
+  | { kind: 'alternative'; preview: PlannedShot | null; originZone: Vec[][] }
+);
 
 function selectedBallCount(): number {
   const n = Number(el.ballCount.value);
@@ -460,41 +452,26 @@ function commitOpeningCue(cue: Vec, targetStep: number): boolean {
   return true;
 }
 
-function finishOpeningDrag(d: OpeningDrag): void {
+function finishDrag(d: DragState): void {
   drag = null;
   if (dist(d.cue, d.startCue) < 0.01) {
     renderCurrent();
     return;
   }
-  commitOpeningCue(d.cue, step);
-}
-
-function finishAlternativeDrag(d: AlternativeDrag): void {
-  if (!puzzle || !activePattern) {
-    drag = null;
+  if (d.kind === 'opening') {
+    commitOpeningCue(d.cue, step);
     return;
   }
   const index = currentShotIndex();
-  if (index === null) {
-    drag = null;
-    renderCurrent();
-    return;
+  if (!puzzle || index === null) return;
+  const committed = commitPlacement(index, d.cue);
+  if (!committed && pointInPolygons(d.cue, d.originZone)) {
+    console.warn('Position Window render-vs-scoring seam: in-window Alternative Leave produced no continuing route', {
+      seed: puzzle.layout.seed,
+      shot: index + 1,
+      cue: d.cue,
+    });
   }
-  const cue = d.cue;
-  if (!commitPlacement(index, cue)) {
-    if (pointInPolygons(cue, d.originZone)) {
-      console.warn('Position Window render-vs-scoring seam: in-window Alternative Leave produced no continuing route', {
-        seed: puzzle.layout.seed,
-        shot: index + 1,
-        cue,
-      });
-    }
-    drag = null;
-    renderCurrent();
-    return;
-  }
-  drag = null;
-  clearStatus();
   renderCurrent();
 }
 
@@ -518,12 +495,12 @@ function startAlternativeDrag(e: PointerEvent, index: number, p: Vec): void {
   if (dist(p, cue) > BALL_R * 2.2) return;
   const originZone = originWindowForStep(activePattern, step, SKILL_PROFILES[level]);
   if (originZone.length === 0) return;
-  const clamped = clampedAlternativeCue(index, p, originZone);
   drag = {
     kind: 'alternative',
     pointerId: e.pointerId,
-    cue: clamped,
-    preview: previewForCue(index, clamped),
+    startCue: cue,
+    cue,
+    preview: previewForCue(index, cue),
     originZone,
   };
   el.table.setPointerCapture(e.pointerId);
@@ -572,9 +549,7 @@ el.table.addEventListener('pointermove', (e) => {
 el.table.addEventListener('pointerup', (e) => {
   if (!drag || e.pointerId !== drag.pointerId) return;
   el.table.releasePointerCapture(e.pointerId);
-  const finished = drag;
-  if (finished.kind === 'opening') finishOpeningDrag(finished);
-  else finishAlternativeDrag(finished);
+  finishDrag(drag);
 });
 
 el.table.addEventListener('pointercancel', (e) => {

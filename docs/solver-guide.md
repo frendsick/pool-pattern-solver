@@ -673,6 +673,9 @@ but they affect how users reach and inspect solver decisions:
   placement and re-solves the active Pattern on release. The app checks
   `legalCuePosition` before accepting an opening placement. Later cue drags
   clamp to the previous shot's Position Window and preview the current leg.
+  Releasing the cue without moving it leaves the Pattern and placements
+  unchanged. A failed edit keeps the current step. Reset cue restores the
+  solver Pattern for the selected profile.
   The hash tracks which profile generated the balls separately from the
   selected profile because the acceptance test depends on the player.
 - [src/generation.ts](../src/generation.ts) replays placements through
