@@ -68,11 +68,12 @@ generation and solving.
 
 ## Solver Model
 
-The solver score is a run-out probability. Each shot contributes the
-probability of potting the current ball and, except for the final ball, the
-expected value of reaching a usable position zone for the next ball. The
-forward beam search ranks candidates by this probability plus a private
-sort-key tie-break for simpler and better-aligned routes.
+The Pattern score estimates the chance of running out. Full search
+samples each stroke and values the continuation from the resulting leave
+only when the pot succeeds and the cue ball stays clear. Each sampled
+arrival on the 9 already includes the chance of potting it safely.
+The beam uses a separate sort key to favor simpler and better-aligned
+Routes in near ties.
 
 Position zones are not merely places where the next ball is pottable. They
 are cue-ball positions where the next ball can be potted and the cue ball can
@@ -546,6 +547,10 @@ and position expectation:
   to the planned pocket's pot value and cap the estimate at one.
   At the intended landing the beam thus retains the pot price of the
   pocket it will actually play. The next expansion prices its Route.
+  For a leave on the 9, use the best safe finish directly. Route tests
+  that compare full-search prices should pass the callback returned by
+  `recoveryValue` to `evaluateRoute`. Using the planned pocket’s
+  `zoneValue` alone misses alternative finishes and scratch risk.
 - `expectedNextPot` and `pocketRisk` support geometric comparisons of paths
   without launching a stroke. Neither multiplies the Pattern score.
 - `finalSafetyRoute` compares the probability of potting the final ball

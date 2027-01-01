@@ -50,7 +50,7 @@ even with a center-axis stroke. Pass the new state to the next leg.
 Treat each arrival as rolling and include the short slide after rebound
 in the outgoing travel. This keeps the calculation analytic. Revisit the
 slide when nearby cushions or balls make the immediate direction important.
-Squirt, swerve and object-ball throw remain outside the model.
+At this stage the model still omitted squirt, swerve, and object-ball throw.
 
 Route search and onward control compare left and right spin with the natural
 rebound. A playable natural Route can cross a narrow part of the Position
@@ -87,3 +87,17 @@ We retain the analytic tangent and roll model for cue-ball separation.
 Revisit spin transfer between balls if measured caroms show that moving
 the contact alone leaves a systematic error. Direct and final Routes
 still use no sidespin.
+
+## Amendment for [#57](https://github.com/frendsick/pool-pattern-solver/issues/57) and [#62](https://github.com/frendsick/pool-pattern-solver/issues/62)
+
+A clear path to the object ball can still leave too little room for the
+cue behind the white. The [clearance check](../solver-guide.md#shot-physics)
+limits tip height and launch power and accounts for the required elevation.
+The solver discounts an obstructed bridge when choosing the preceding
+Route, even if the next pot is easy.
+
+Squirt and swerve can move the cue ball in opposite directions. Correct
+the aim for their combined effect and check clearance along the adjusted
+shaft. Execution samples keep that aim so errors in speed and tip placement
+can change the contact. The diagram still draws a straight approach to
+contact. The model does not simulate jumps.
