@@ -40,5 +40,5 @@ The parameter set describing the assumed player's potting and position-play abil
 _Avoid_: difficulty setting
 
 **Run-out Probability**:
-The score of a Pattern: the product of potting and Position Window reach probabilities for each shot, with scratch avoidance replacing Window reach on the final ball. The best Pattern maximizes this probability.
+The estimated chance of completing the Pattern. A sampled stroke contributes to this estimate only if it pots the ball and leaves a playable continuation. On the 9, the player must make the pot and avoid a scratch on the same stroke. Preferences for simpler Routes and better alignment break near ties without changing the reported probability.
 _Avoid_: score, fitness, cost

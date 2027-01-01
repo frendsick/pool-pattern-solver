@@ -61,7 +61,7 @@ stroke ──► cushion             (friction and spin transfer)
                │
              shots              (cue-ball physics, ADR-0001/0003/0007)
                │
-             skill              (all probabilities, ADR-0002)
+             skill              (player errors and reliability, ADR-0002)
                │
              zone               (Position Window field + polygon)
                │
@@ -93,8 +93,8 @@ the upper half (generator/scene/render/main) is consumption.
 
 ## How a run-out (Pattern) is calculated
 
-The solver answers: *given a Layout and a Skill Profile, what cue-ball placement and
-sequence of pockets/routes maximizes the product of P(pot) × P(reach next window)?*
+Given a Layout and a Skill Profile, the solver searches for the Pattern with
+the highest estimated Run-out Probability.
 Order is forced (lowest ball first), so the only decisions are placement, pocket per
 ball, shot type, route, and which window to land in.
 
@@ -106,21 +106,20 @@ scoring each leg against those backward surfaces.
  solve(layout, skill)                                            [solver.ts]
  │
  │ ── 1. BACKWARD PASS ───────────────────────────────────────  [value.ts]
- │    surfacesForLayout: build V_9, V_8, ... V_1 by induction.
- │    V_k(p) = how good cue-ball position p is for SHOOTING ball k,
- │            = P(pot k from p) · onward-control gate against V_{k+1}
- │    V_9 is pot-only. Each surface normalized to its own peak.
+ │    surfacesForLayout: build from the 9 back to the second ball.
+ │    At each cue position, keep the best pocket value for ball k.
+ │    Include position comfort and onward control against V_{k+1}.
+ │    The 9 needs no onward control. Normalize each grid to its peak.
  │    (Every window the forward search sees is already gated by the
  │     whole tail of the rack, ADR-0004.)
  │
- │            V_9  ◄──gates── V_8  ◄──gates── V_7 ◄─ ... ─◄ V_1
- │           (pot only)
+ │            V_9  ──gates──► V_8  ──gates──► V_7 ─► ...
  │
  │ ── 2. SEED (ball in hand) ─────────────────────────────────  [seed.ts]
- │    initialNodes: for each open pocket on ball 1, lay an angle×distance
- │    grid of cue placements, PLUS alignedCuts, solved cut angles whose
- │    carom path runs along ball 2's shot line. Each placement that can
- │    pot ball 1 becomes a search Node {score, sortKey, done:[], pending}.
+ │    initialNodes: sample a grid of cue placements for each open pocket
+ │    on the first ball. Add cuts that send the cue ball along the next
+ │    shot line. Keep placements that pass the pot threshold, onward
+ │    gate, and per-pocket selection limits.
  │
  │ ── 3. FORWARD BEAM SEARCH (one ball at a time) ────────────  [solver.ts]
  │    for k = 2 .. N:  nodes = expandNodes(nodes, k)
@@ -133,8 +132,8 @@ scoring each leg against those backward surfaces.
  │       │  pocketAlternatives()   compare off-center aim points       [solver.ts]
  │       │  routeCandidates(...)   per node: enumerate pocket × shot type [route.ts]
  │       │       │                 × power, FAST prune by zone merit.    [shots.ts]
- │       │       │                 Held to best pocket's 80% bar (strict),
- │       │       │                 per-pocket fallback only if nothing clears.
+ │       │       │                 Strict bars span pockets. If no child
+ │       │       │                 survives, retry with local bars.
  │       │       ▼
  │       │  tracePot()             correct the contact for throw       [throw.ts]
  │       │  top EVAL_CAP candidates:
@@ -147,11 +146,12 @@ scoring each leg against those backward surfaces.
  │       │       │
  │       │       ▼
  │       │  child.score   = parent.score × conditional factor
- │       │  child.sortKey = score × complexityDiscount × alignBoost
+ │       │  child.sortKey = parent.sortKey × conditional factor
+ │       │                  × complexityDiscount × alignBoost
  │       │                  (sortKey ranks, score is the REPORTED prob)
  │       │       │
  │       │       ▼
- │       │  keep top BEAM (40) children → next generation
+ │       │  keep up to BEAM children, favoring distinct leaves
  │       ▼
  │    (each Node carries done[] = shots so far, pending = the shot at ball k)
  │
@@ -160,25 +160,26 @@ scoring each leg against those backward surfaces.
  │    The planned finish supplies the diagram. A one-ball solve prices it here.
  │    resolveShotZones: use the planned pocket's Position Window for
  │       the diagram and explanation. Remeasure zoneLen and entryDeg.
- │    explainShot: one sentence per shot.                        [explain.ts]
+ │    explainShot: describe the stroke and leave.                [explain.ts]
  │
  ▼
  Pattern { shots: PlannedShot[], score }   ← score = Run-out Probability
 ```
 
-### Scoring of one leg (the heart of it)
+### Scoring one leg
 
 Each sample contributes its weight times the chance of making the pot.
 For position, multiply that contribution by the value of the resulting
 leave. A miss, scratch or collision contributes zero to the joint result.
-Dividing by total pot probability gives the conditional position estimate.
+Apply the delivery and window factors to the joint result, then divide
+by the pot probability to estimate position given a successful pot.
 The first stroke replaces the seed's pot estimate. Later strokes adjust the
 pot already priced at arrival. See the [solver guide](docs/solver-guide.md)
 for delivery reliability and the remaining uncertainty at the cushion.
 
 `sortKey` (used only for ranking inside the beam) multiplies in a `complexityDiscount`
 (prefer simpler routes on near-ties) and `alignBoost` (prefer entries along the next
-shot line). These never appear in the reported score. That stays an honest probability.
+shot line). Neither changes the reported probability.
 
 ---
 
@@ -195,14 +196,15 @@ generatePuzzle(seed, ballCount, skill)                          [generator.ts]
            pattern = solve(layout, skill, bestScore)  ← full solver above
            if pattern.score ≥ minScore: return       (minScore = perShot ^ ballCount)
            else keep best-so-far
-   return best                                  never fail: degrade to best sub-threshold
+   return best       best complete Pattern, or null if the solver found none
 ```
 
 A Layout is only ever shown to the player if the solver found a complete Pattern for
 it. The 9 is biased toward the foot spot (it racks center and rarely gets cleanly hit).
 Screening uses a smaller beam, coarser grids, and coarse route proposals. Its score
 only orders candidates. Full validation uses the normal search and separate cached
-grids. A beam whose probability ceiling is below the best completed pattern can stop.
+grids. After the opening shot, a beam can stop when no remaining candidate can beat
+the best completed Pattern.
 
 ---
 
@@ -264,11 +266,13 @@ and instructions use native popovers so opening them keeps the table in place.
 - **Backward from the 9** (ADR-0004): onward control is `V_{k+1}` gating `V_k`, never
   one ball of lookahead. The gate filters placements. The recovery estimate
   also reads the surfaces to rank continuations after execution errors.
-- **Score is an honest probability.** Ranking-only nudges (`complexityDiscount`,
-  `alignBoost`, proximity tie-breaks) live in `sortKey`, never in `Pattern.score`.
-- **Strict-then-lenient passes** keep every pocket to the best pocket's 80% bar, and
-  only fall back to per-pocket bars when nothing clears it. This lets layouts solve
-  without letting the hardest shot prune an easy natural one.
+- **Ranking and scoring.** Only `sortKey` includes `complexityDiscount` and
+  `alignBoost`. Distance to the next ball affects `positionComfort`, so it
+  can change the reported Run-out Probability.
+- **Strict and lenient passes.** Strict search compares pockets for the same
+  shot. A stronger Route with sidespin can raise the bar for spin Routes
+  alone. If expansion produces no children, each moving Route gets its own
+  bar for each target in the lenient pass.
 - **Skill is one swap point** (ADR-0002): every probability flows from a `SkillProfile`,
   so a difficulty slider is a pure profile change.
 ```
